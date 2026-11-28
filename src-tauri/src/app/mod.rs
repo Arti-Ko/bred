@@ -383,7 +383,20 @@ impl App {
         draft: crate::report::Draft,
         sent_at: String,
     ) -> Result<String> {
-        let network = {
+        let context = crate::report::Context {
+            nick: self.nick(),
+            account: self.account.id(),
+            device: self.me(),
+            network: self.network_line(),
+            log: draft.with_log.then(crate::logs::snapshot),
+            sent_at,
+        };
+        self.reporter.send(draft, context).await
+    }
+
+    /// Состояние сети одной строкой — для отчётов.
+    fn network_line(&self) -> String {
+        {
             let relay = self.net.relay_now();
             let neighbors = self.net.neighbor_count();
             let call = self
@@ -402,16 +415,81 @@ impl App {
                 Some(url) => format!("соседей {neighbors} · ретранслятор {url}{call}"),
                 None => format!("соседей {neighbors} · ретранслятора нет{call}"),
             }
-        };
-        let context = crate::report::Context {
-            nick: self.nick(),
-            account: self.account.id(),
-            device: self.me(),
-            network,
-            log: draft.with_log.then(crate::logs::snapshot),
-            sent_at,
-        };
-        self.reporter.send(draft, context).await
+        }
+    }
+
+    /// Журнал после звонка — в Telegram и на почту, у всех участников.
+    ///
+    /// Звонок, где так никто и не подключился, не шлём: изучать там нечего.
+    /// Ждём пару секунд после выхода, чтобы в журнал попало, как рвались
+    /// соединения, — это и есть самое интересное.
+    fn report_call(self: &Arc<Self>, trace: crate::net::media::CallTrace) {
+        if trace.peers.is_empty() {
+            return;
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default();
+            let space = app
+                .ctx
+                .space(trace.space)
+                .map(|s| s.name)
+                .unwrap_or_else(|| trace.space.short());
+            let channel = app
+                .store
+                .channels(trace.space)
+                .ok()
+                .and_then(|rows| rows.into_iter().find(|r| r.id == trace.channel))
+                .map(|r| r.name)
+                .unwrap_or_else(|| trace.channel.short());
+            let participants = trace
+                .peers
+                .iter()
+                .map(|id| load_nick(&app.store, *id).unwrap_or_else(|_| id.short()))
+                .collect();
+            let links = trace
+                .links
+                .mine
+                .iter()
+                .map(|l| {
+                    let who = load_nick(&app.store, l.peer).unwrap_or_else(|_| l.peer.short());
+                    let path = if l.relay {
+                        "ретранслятор"
+                    } else {
+                        "напрямую"
+                    };
+                    format!("{who}: {path}, {} мс, потери {}%", l.rtt_ms, l.loss)
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            let summary = crate::report::CallSummary {
+                thread: crate::report::format::call_thread(&trace.channel.short(), now),
+                space,
+                channel,
+                participants,
+                minutes: trace.length.as_secs().div_ceil(60),
+                links: if links.is_empty() {
+                    "замеров нет".into()
+                } else {
+                    links
+                },
+            };
+            let context = crate::report::Context {
+                nick: app.nick(),
+                account: app.account.id(),
+                device: app.me(),
+                network: app.network_line(),
+                log: Some(crate::logs::snapshot()),
+                sent_at: crate::report::format::utc_stamp(now),
+            };
+            if let Err(err) = app.reporter.send_call(summary, context).await {
+                tracing::warn!(%err, "журнал звонка не ушёл");
+            }
+        });
     }
 
     /// Аккаунт и его устройства — для экрана «мои устройства».
@@ -655,7 +733,11 @@ impl App {
         // Ушли — звать в комнату больше некуда. Отбой, иначе у позванных
         // ещё полминуты звонил бы звонок в пустую комнату.
         self.cancel_ring();
+        let trace = self.net.media().trace();
         self.net.media().leave();
+        if let Some(trace) = trace {
+            self.report_call(trace);
+        }
         self.audio.stop();
         if let Some((space, _)) = active {
             self.net.announce_presence(space).await?;

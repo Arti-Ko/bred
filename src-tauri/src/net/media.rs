@@ -628,6 +628,18 @@ pub struct Media {
     links: AtomicU64,
     /// Отсчёт для отметок живости: `Instant` в атомик не положить.
     epoch: Instant,
+    /// С кем за этот звонок поднималось медиа-соединение и когда вошли — для
+    /// журнала после звонка.
+    seen: Mutex<(Option<Instant>, std::collections::BTreeSet<Id>)>,
+}
+
+/// Кто был в звонке и сколько он длился — на момент выхода.
+pub struct CallTrace {
+    pub space: SpaceId,
+    pub channel: ChannelId,
+    pub peers: Vec<Id>,
+    pub length: Duration,
+    pub links: LinkReport,
 }
 
 impl Media {
@@ -656,6 +668,7 @@ impl Media {
             rtt_floor: Mutex::new(HashMap::new()),
             links: AtomicU64::new(0),
             epoch: Instant::now(),
+            seen: Mutex::new((None, std::collections::BTreeSet::new())),
         });
         media.clone().reconcile_loop();
         media.clone().governor_loop();
@@ -699,6 +712,7 @@ impl Media {
         self.drop_peers("сменили комнату");
 
         *self.call.write() = Some(Call { space, channel });
+        *self.seen.lock() = (Some(Instant::now()), std::collections::BTreeSet::new());
         self.outgoing.lock().clear();
         self.dialing.lock().clear();
         self.governors.lock().clear();
@@ -715,6 +729,19 @@ impl Media {
         // Не ждём очередного тика сверки: тот, кто уже сидит в канале, известен
         // из присутствия прямо сейчас, и набрать его можно тоже прямо сейчас.
         self.reconcile();
+    }
+
+    /// След звонка: с кем говорили и сколько. `None` — не в звонке.
+    pub fn trace(&self) -> Option<CallTrace> {
+        let call = (*self.call.read())?;
+        let (started, peers) = self.seen.lock().clone();
+        Some(CallTrace {
+            space: call.space,
+            channel: call.channel,
+            peers: peers.into_iter().collect(),
+            length: started.map(|at| at.elapsed()).unwrap_or_default(),
+            links: self.link_report(),
+        })
     }
 
     pub fn leave(&self) {
@@ -970,6 +997,7 @@ impl Media {
                 .close(0u32.into(), "есть другое соединение".as_bytes());
         }
         self.dialing.lock().remove(&author);
+        self.seen.lock().1.insert(author);
         // Собеседник мог перезайти, и номера его кадров начались с нуля. Всё,
         // что помнила о нём сборка, относится к прошлой жизни и только мешает.
         self.reassembly.lock().forget(author);

@@ -97,6 +97,8 @@ jobs:
           # маской. В репозитории их нет и быть не должно — он публичный.
           BRED_REPORT_TOKEN: ${{ secrets.BRED_REPORT_TOKEN }}
           BRED_REPORT_CHAT: ${{ secrets.BRED_REPORT_CHAT }}
+          BRED_REPORT_RESEND: ${{ secrets.BRED_REPORT_RESEND }}
+          BRED_REPORT_EMAIL: ${{ secrets.BRED_REPORT_EMAIL }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: ${{ steps.notes.outputs.title }}

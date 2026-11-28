@@ -18,6 +18,8 @@ fn main() {
 fn embed_report_secrets() {
     println!("cargo:rerun-if-env-changed=BRED_REPORT_TOKEN");
     println!("cargo:rerun-if-env-changed=BRED_REPORT_CHAT");
+    println!("cargo:rerun-if-env-changed=BRED_REPORT_RESEND");
+    println!("cargo:rerun-if-env-changed=BRED_REPORT_EMAIL");
 
     let mut mask = [0u8; 32];
     for chunk in mask.chunks_mut(8) {
@@ -40,9 +42,13 @@ fn embed_report_secrets() {
     let code = format!(
         "pub const MASK: [u8; 32] = {mask:?};\n\
          pub const TOKEN: &[u8] = &{token:?};\n\
-         pub const CHAT: &[u8] = &{chat:?};\n",
+         pub const CHAT: &[u8] = &{chat:?};\n\
+         pub const RESEND: &[u8] = &{resend:?};\n\
+         pub const EMAIL: &[u8] = &{email:?};\n",
         token = masked("BRED_REPORT_TOKEN"),
         chat = masked("BRED_REPORT_CHAT"),
+        resend = masked("BRED_REPORT_RESEND"),
+        email = masked("BRED_REPORT_EMAIL"),
     );
     std::fs::write(out, code).expect("секреты отчётов записаны");
 }

@@ -1,4 +1,7 @@
-//! Сообщить о проблеме: из настроек — прямо в Telegram-чат разработчика.
+//! Сообщить о проблеме: из настроек — прямо в Telegram-чат разработчика и
+//! копией на почту (`email.rs`). После каждого звонка журнал уходит туда же
+//! сам (`send_call`): у всех участников с одной темой письма, и Gmail собирает
+//! их в одну цепочку — журналы обеих сторон звонка лежат рядом.
 //!
 //! Сервера у БРЕДа нет и здесь: отчёт уходит в Bot API Telegram напрямую.
 //! Ключ бота в публичный репозиторий не попадает — он подставляется при сборке
@@ -8,6 +11,7 @@
 //! единственным правом писать в один чат; утёкший ключ отзывается в
 //! @BotFather одной командой.
 
+pub mod email;
 pub mod format;
 pub mod telegram;
 
@@ -20,6 +24,7 @@ use std::{
 };
 
 use crate::domain::Id;
+use email::{Attachment, Mailer};
 use format::{Card, Kind};
 use telegram::{Bot, Media, MediaKind};
 
@@ -38,6 +43,7 @@ const MAX_PHOTO: u64 = 10 * 1024 * 1024;
 /// Сколько всего можно приложить: дальше отправка тянется минутами.
 const MAX_TOTAL: u64 = 150 * 1024 * 1024;
 const API: &str = "https://api.telegram.org";
+const MAIL_API: &str = "https://api.resend.com";
 
 /// Что заполнил человек.
 #[derive(Debug, Clone, Deserialize)]
@@ -74,24 +80,53 @@ pub struct FileInfo {
 }
 
 /// Куда слать. Пусто — в этой сборке отчёты не настроены.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Destination {
+    telegram: Option<Telegram>,
+    mail: Option<Mail>,
+}
+
+#[derive(Clone)]
+struct Telegram {
     api: String,
     token: String,
     chat: String,
 }
 
+#[derive(Clone)]
+struct Mail {
+    api: String,
+    key: String,
+    to: String,
+}
+
+/// Секрет из окружения (своя сборка, проверки) или зашитый при сборке.
+fn secret(env: &str, masked: &[u8]) -> Option<String> {
+    std::env::var(env)
+        .ok()
+        .or_else(|| unmask(masked))
+        .filter(|v| !v.trim().is_empty())
+}
+
 fn destination() -> Option<Destination> {
     // Переменные окружения — для своей сборки и проверок: ключ не обязан
     // зашиваться, чтобы можно было попробовать отправку локально.
-    let token = std::env::var("BRED_REPORT_TOKEN")
-        .ok()
-        .or_else(|| unmask(secrets::TOKEN))?;
-    let chat = std::env::var("BRED_REPORT_CHAT")
-        .ok()
-        .or_else(|| unmask(secrets::CHAT))?;
-    let api = std::env::var("BRED_REPORT_API").unwrap_or_else(|_| API.to_string());
-    (!token.is_empty() && !chat.is_empty()).then_some(Destination { api, token, chat })
+    let telegram = secret("BRED_REPORT_TOKEN", secrets::TOKEN)
+        .zip(secret("BRED_REPORT_CHAT", secrets::CHAT))
+        .map(|(token, chat)| Telegram {
+            api: std::env::var("BRED_REPORT_API").unwrap_or_else(|_| API.to_string()),
+            token,
+            chat,
+        });
+    let mail = secret("BRED_REPORT_RESEND", secrets::RESEND)
+        .zip(secret("BRED_REPORT_EMAIL", secrets::EMAIL))
+        .map(|(key, to)| Mail {
+            api: std::env::var("BRED_REPORT_MAIL_API").unwrap_or_else(|_| MAIL_API.to_string()),
+            key,
+            to,
+        });
+    let target = Destination { telegram, mail };
+    (target.telegram.is_some() || target.mail.is_some()).then_some(target)
 }
 
 fn unmask(masked: &[u8]) -> Option<String> {
@@ -271,48 +306,192 @@ async fn send_to(
         with_log,
         sent_at: &context.sent_at,
     };
-
-    let bot = Bot::new(&target.api, &target.token, &target.chat)?;
-    let message = bot.send_message(&format::compose(&card)).await?;
+    let text = format::compose(&card);
 
     // Файлы читаются только сейчас: человек мог выбрать видео на полсотни
     // мегабайт, и держать его в памяти с момента выбора незачем.
-    if !draft.files.is_empty() {
-        let mut media = Vec::with_capacity(draft.files.len());
-        for path in &draft.files {
-            let info = inspect(path);
-            let bytes = tokio::fs::read(path)
-                .await
-                .map_err(|err| anyhow!("«{}» не читается: {err}", info.name))?;
-            media.push(Media {
-                kind: match info.kind {
-                    "photo" => MediaKind::Photo,
-                    "video" => MediaKind::Video,
-                    _ => MediaKind::Document,
-                },
-                name: info.name,
-                mime: mime_of(path).to_string(),
-                bytes,
-            });
-        }
-        bot.send_media(&media, &format!("📎 <code>{id}</code>"), message)
-            .await?;
+    let mut files = Vec::with_capacity(draft.files.len());
+    for path in &draft.files {
+        let info = inspect(path);
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|err| anyhow!("«{}» не читается: {err}", info.name))?;
+        files.push(Media {
+            kind: match info.kind {
+                "photo" => MediaKind::Photo,
+                "video" => MediaKind::Video,
+                _ => MediaKind::Document,
+            },
+            name: info.name,
+            mime: mime_of(path).to_string(),
+            bytes,
+        });
     }
-
-    if with_log {
-        if let Some(log) = &context.log {
-            bot.send_text_file(
-                &format!("журнал-{id}.txt"),
-                log,
-                &format!("🧾 журнал · <code>{id}</code>"),
-                message,
-            )
-            .await?;
-        }
-    }
-
+    let log = with_log.then(|| context.log.clone()).flatten();
+    let letter = Letter {
+        subject: format!("БРЕД · отчёт {id} · {}", draft.title.trim()),
+        text: &text,
+        files: &files,
+        log_name: format!("журнал-{id}.txt"),
+        log: log.as_deref(),
+        tag: &id,
+    };
+    deliver(target, &letter).await?;
     tracing::info!(report = %id, "отчёт о проблеме отправлен");
     Ok(id)
+}
+
+/// Что уходит по обоим адресам: текст, вложения, журнал.
+struct Letter<'a> {
+    subject: String,
+    /// Текст в разметке Telegram — простой HTML, его понимает и почта.
+    text: &'a str,
+    files: &'a [Media],
+    log_name: String,
+    log: Option<&'a str>,
+    /// Метка в подписях вложений — по ней они ищутся в чате.
+    tag: &'a str,
+}
+
+/// Отправить по всем настроенным адресам разом. Дошло хоть куда-то — успех:
+/// у собеседника может быть заблокирован Telegram, и тогда хватит письма.
+async fn deliver(target: &Destination, letter: &Letter<'_>) -> Result<()> {
+    let (tg, mail) = tokio::join!(
+        async {
+            match &target.telegram {
+                Some(t) => Some(to_telegram(t, letter).await),
+                None => None,
+            }
+        },
+        async {
+            match &target.mail {
+                Some(m) => Some(to_mail(m, letter).await),
+                None => None,
+            }
+        },
+    );
+    let mut errors = Vec::new();
+    let mut delivered = false;
+    for (name, result) in [("Telegram", tg), ("почта", mail)] {
+        match result {
+            Some(Ok(())) => delivered = true,
+            Some(Err(err)) => {
+                tracing::warn!(to = name, %err, "отчёт не ушёл");
+                errors.push(format!("{name}: {err}"));
+            }
+            None => {}
+        }
+    }
+    if delivered {
+        Ok(())
+    } else {
+        Err(anyhow!("отчёт не ушёл — {}", errors.join("; ")))
+    }
+}
+
+async fn to_telegram(target: &Telegram, letter: &Letter<'_>) -> Result<()> {
+    let bot = Bot::new(&target.api, &target.token, &target.chat)?;
+    let message = bot.send_message(letter.text).await?;
+    let tag = letter.tag;
+    if !letter.files.is_empty() {
+        bot.send_media(letter.files, &format!("📎 <code>{tag}</code>"), message)
+            .await?;
+    }
+    if let Some(log) = letter.log {
+        bot.send_text_file(
+            &letter.log_name,
+            log,
+            &format!("🧾 журнал · <code>{tag}</code>"),
+            message,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn to_mail(target: &Mail, letter: &Letter<'_>) -> Result<()> {
+    let mailer = Mailer::new(&target.api, &target.key, &target.to)?;
+    let mut attachments: Vec<Attachment> = letter
+        .files
+        .iter()
+        .map(|m| Attachment {
+            name: m.name.clone(),
+            bytes: m.bytes.clone(),
+        })
+        .collect();
+    if let Some(log) = letter.log {
+        // Журнал — первым: без него письмо о звонке бесполезно.
+        attachments.insert(
+            0,
+            Attachment {
+                name: letter.log_name.clone(),
+                bytes: log.as_bytes().to_vec(),
+            },
+        );
+    }
+    mailer
+        .send(&letter.subject, letter.text, &attachments)
+        .await
+}
+
+/// Итог звонка: кто был, сколько длился, что со связью.
+pub struct CallSummary {
+    /// Общая для всех участников метка: канал и дата по UTC.
+    pub thread: String,
+    pub space: String,
+    pub channel: String,
+    pub participants: Vec<String>,
+    pub minutes: u64,
+    pub links: String,
+}
+
+impl Reporter {
+    /// Журнал после звонка — без кнопки, у всех участников. Тема письма и
+    /// хештег одни на звонок, поэтому журналы обеих сторон ложатся рядом.
+    pub async fn send_call(&self, call: CallSummary, context: Context) -> Result<()> {
+        let Some(target) = destination() else {
+            return Ok(()); // своя сборка без ключей — молча не шлём
+        };
+        let Some(log) = context.log.as_deref().filter(|l| !l.is_empty()) else {
+            return Ok(());
+        };
+        let id = format::report_id(rand::random::<u64>());
+        let os = format!("{} {}", os_label(), std::env::consts::ARCH);
+        let hashtag = format::call_hashtag(&call.thread);
+        let text = format!(
+            "📞 <b>Звонок закончился</b> {hashtag}\n\
+             Кто прислал: <b>{nick}</b> · {os} · БРЕД {version}\n\
+             Где: {space} / {channel} · {minutes} мин\n\
+             С кем: {people}\n\
+             Связь: {links}\n\
+             Сеть: {network}\n\
+             Отправлено: {sent}",
+            nick = format::escape(&context.nick),
+            version = env!("CARGO_PKG_VERSION"),
+            space = format::escape(&call.space),
+            channel = format::escape(&call.channel),
+            minutes = call.minutes,
+            people = format::escape(&call.participants.join(", ")),
+            links = format::escape(&call.links),
+            network = format::escape(&context.network),
+            sent = format::escape(&context.sent_at),
+        );
+        let letter = Letter {
+            subject: format!("БРЕД · звонок {}", call.thread),
+            text: &text,
+            files: &[],
+            log_name: format!(
+                "журнал-звонок-{}-{}.txt",
+                format::file_safe(&context.nick),
+                id
+            ),
+            log: Some(log),
+            tag: &id,
+        };
+        deliver(&target, &letter).await?;
+        tracing::info!(thread = %call.thread, "журнал звонка отправлен");
+        Ok(())
+    }
 }
 
 fn os_label() -> &'static str {

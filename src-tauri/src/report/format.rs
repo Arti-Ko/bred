@@ -203,6 +203,67 @@ pub fn compose(card: &Card) -> String {
     text
 }
 
+/// Хештег звонка для Telegram: только буквы, цифры и подчёркивания.
+pub fn call_hashtag(thread: &str) -> String {
+    let body: String = thread
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("#звонок_{}", body.trim_matches('_'))
+}
+
+/// Имя, пригодное для имени файла.
+pub fn file_safe(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(32)
+        .collect();
+    if safe.is_empty() {
+        "кто-то".into()
+    } else {
+        safe
+    }
+}
+
+/// Метка звонка, общая для всех участников: канал и дата по UTC. У каждого
+/// своя минута входа и выхода, а канал и день — общие.
+pub fn call_thread(channel_short: &str, unix_secs: u64) -> String {
+    let (y, m, d) = civil_from_days((unix_secs / 86_400) as i64);
+    format!("{channel_short} · {y:04}-{m:02}-{d:02}")
+}
+
+/// Время отправки по UTC: «2026-11-28 20:03 UTC».
+pub fn utc_stamp(unix_secs: u64) -> String {
+    let (y, m, d) = civil_from_days((unix_secs / 86_400) as i64);
+    let secs = unix_secs % 86_400;
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        secs / 3600,
+        secs % 3600 / 60
+    )
+}
+
+/// Дата по числу дней от 1970-01-01 (алгоритм Хиннанта).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +349,18 @@ mod tests {
             assert!(!id[2..].contains(['0', 'O', '1', 'I']), "{id}");
         }
         assert_ne!(report_id(1), report_id(2));
+    }
+
+    #[test]
+    fn call_thread_is_shared_by_channel_and_day() {
+        // 2026-11-28 19:57 UTC и 23:59 того же дня — одна цепочка.
+        let a = call_thread("x6tv3ojw", 1_795_895_820);
+        let b = call_thread("x6tv3ojw", 1_795_910_399);
+        assert_eq!(a, "x6tv3ojw · 2026-11-28");
+        assert_eq!(a, b);
+        assert_eq!(call_thread("x6tv3ojw", 0), "x6tv3ojw · 1970-01-01");
+        assert_eq!(call_hashtag(&a), "#звонок_x6tv3ojw___2026_11_28");
+        assert_eq!(file_safe("Тёма 🙂"), "Тёма__");
+        assert_eq!(file_safe(""), "кто-то");
     }
 }
