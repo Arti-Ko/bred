@@ -427,10 +427,35 @@ pub fn run() {
             commands::attach_bytes,
             commands::set_music_volume,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .unwrap_or_else(|err| {
             // Сюда попадаем, только если не удалось создать само окно.
             tracing::error!(%err, "БРЕД не смог открыть окно");
             std::process::exit(1);
+        })
+        .run(on_run_event);
+}
+
+/// Закрывают посреди звонка — придержать выход, пока уходит журнал звонка.
+/// Второй запрос на выход (наш же, после отправки) пропускаем.
+fn on_run_event(handle: &tauri::AppHandle, event: tauri::RunEvent) {
+    static FLUSHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let tauri::RunEvent::ExitRequested { api, code, .. } = event else {
+        return;
+    };
+    if FLUSHED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Some(app) = handle.try_state::<std::sync::Arc<App>>() else {
+        return;
+    };
+    let app = app.inner().clone();
+    if app.net_media_active() {
+        api.prevent_exit();
+        let handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            app.finish_call_on_exit().await;
+            handle.exit(code.unwrap_or(0));
         });
+    }
 }

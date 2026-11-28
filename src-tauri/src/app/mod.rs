@@ -424,12 +424,48 @@ impl App {
     /// Ждём пару секунд после выхода, чтобы в журнал попало, как рвались
     /// соединения, — это и есть самое интересное.
     fn report_call(self: &Arc<Self>, trace: crate::net::media::CallTrace) {
+        let app = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            app.send_call_report(trace).await;
+        });
+    }
+
+    /// Идёт ли сейчас звонок.
+    pub fn net_media_active(&self) -> bool {
+        self.net.media().active().is_some()
+    }
+
+    /// Закрывают БРЕД посреди звонка: выйти из него и успеть отправить журнал.
+    /// Возвращает `false`, если звонка не было и ждать нечего.
+    pub async fn finish_call_on_exit(self: &Arc<Self>) -> bool {
+        let Some(trace) = self.net.media().trace() else {
+            return false;
+        };
+        self.net.media().leave();
+        let space = trace.space;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            self.net.announce_presence(space),
+        )
+        .await;
+        let sent = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            self.send_call_report(trace),
+        )
+        .await;
+        if sent.is_err() {
+            tracing::warn!("журнал звонка не успел уйти до закрытия");
+        }
+        true
+    }
+
+    async fn send_call_report(self: &Arc<Self>, trace: crate::net::media::CallTrace) {
         if trace.peers.is_empty() {
             return;
         }
         let app = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -489,7 +525,7 @@ impl App {
             if let Err(err) = app.reporter.send_call(summary, context).await {
                 tracing::warn!(%err, "журнал звонка не ушёл");
             }
-        });
+        }
     }
 
     /// Аккаунт и его устройства — для экрана «мои устройства».
@@ -720,9 +756,13 @@ impl App {
 
     /// Войти в звонок. Комната — это голосовой канал: достаточно объявить
     /// присутствие в нём, остальное сделает сетка соединений.
-    pub async fn join_call(&self, space: SpaceId, channel: Id) -> Result<()> {
+    pub async fn join_call(self: &Arc<Self>, space: SpaceId, channel: Id) -> Result<()> {
         if self.ctx.space(space).is_none() {
             return Err(anyhow!("пространство не найдено"));
+        }
+        // Ушли из прошлой комнаты прямо в новую — её журнал тоже нужен.
+        if let Some(trace) = self.net.media().trace().filter(|t| t.channel != channel) {
+            self.report_call(trace);
         }
         self.net.media().join(space, channel);
         self.net.announce_presence(space).await
