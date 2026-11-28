@@ -300,6 +300,9 @@ export const api = {
   attachBytes: (name: string, bytes: Uint8Array) =>
     invoke<Attachment>('attach_bytes', bytes, { headers: { 'x-bred-name': encodeURIComponent(name) } }),
   setAvatar: (path: string) => invoke<Attachment>('set_avatar', { path }),
+  copyAttachment: (space: Id, hash: Id, name: string) =>
+    invoke<void>('copy_attachment', { space, hash, name }),
+  pasteAttachments: () => invoke<Attachment[]>('paste_attachments'),
   openAttachment: (space: Id, hash: Id, name: string, reveal: boolean) =>
     invoke<void>('open_attachment', { space, hash, name, reveal }),
   downloadAttachment: (space: Id, hash: Id) =>

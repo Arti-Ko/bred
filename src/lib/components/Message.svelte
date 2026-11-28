@@ -39,6 +39,19 @@
     ondelete,
   }: Props = $props();
 
+  /** Над каким вложением мышь или фокус — его и копирует Ctrl/Cmd+C. */
+  let hot = $state<{ hash: string; name: string } | null>(null);
+
+  function copyKey(event: KeyboardEvent): void {
+    if (!hot || viewing) return;
+    const combo = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    if (!combo || (event.code !== 'KeyC' && event.key.toLowerCase() !== 'c')) return;
+    // Выделенный текст копируем как текст — это его Ctrl+C, не файла.
+    if (window.getSelection()?.toString()) return;
+    event.preventDefault();
+    void session.copyAttachment(hot.hash, hot.name);
+  }
+
   /** Какая картинка открыта на весь экран. */
   let viewing = $state<string | null>(null);
   const viewed = $derived(message.attachments.find((file) => file.hash === viewing));
@@ -103,12 +116,15 @@
   }
 </script>
 
+<svelte:window onkeydown={copyKey} />
+
 {#if viewed && previews[viewed.hash]}
   <ImageViewer
     src={previews[viewed.hash]}
     name={viewed.name}
     size={size(viewed.size)}
     onopen={() => onopen(viewed.hash, viewed.name, false)}
+    oncopy={() => session.copyAttachment(viewed.hash, viewed.name)}
     onsave={() => onsave(viewed.hash, viewed.name)}
     onreveal={() => onopen(viewed.hash, viewed.name, true)}
     onclose={() => (viewing = null)}
@@ -158,7 +174,13 @@
 
   {#each message.attachments as file (file.hash)}
     {#if previews[file.hash]}
-      <figure class="shot">
+      <figure
+        class="shot"
+        onmouseenter={() => (hot = { hash: file.hash, name: file.name })}
+        onmouseleave={() => (hot = null)}
+        onfocusin={() => (hot = { hash: file.hash, name: file.name })}
+        onfocusout={() => (hot = null)}
+      >
         <button
           class="shot-open"
           title="Открыть крупно"
@@ -186,7 +208,15 @@
         <span class="meta">картинка загружается… · {size(file.size)}</span>
       </div>
     {:else}
-    <div class="file" class:ready={file.local}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="file"
+      class:ready={file.local}
+      onmouseenter={() => (hot = { hash: file.hash, name: file.name })}
+      onmouseleave={() => (hot = null)}
+      onfocusin={() => (hot = { hash: file.hash, name: file.name })}
+      onfocusout={() => (hot = null)}
+    >
       <span class="glyph">{file.local ? '▣' : '▢'}</span>
       <span class="name">{file.name}</span>
       <span class="meta">{size(file.size)}</span>

@@ -59,13 +59,40 @@
         if (file) files.push(file);
       }
     }
-    if (files.length === 0) return;
-    event.preventDefault();
-    void session.attachFiles(files);
+    if (files.length > 0) {
+      event.preventDefault();
+      void session.attachFiles(files);
+      return;
+    }
+    // Файл или картинка в буфере есть, но вебвью их не отдал: WKWebView от
+    // скопированного в Finder файла показывает только имя. Тогда читаем буфер
+    // ядром, а имя файла в поле не пускаем.
+    const types = [...data.types];
+    if (types.includes('Files') || types.some((type) => type.startsWith('image/'))) {
+      event.preventDefault();
+      void session.pasteNative();
+    }
+  }
+
+  /** Поле ли ввода в фокусе — туда вставку отдаём вебвью и событию paste. */
+  function editing(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+  }
+
+  /**
+   * Ctrl/Cmd+V вне поля ввода: события paste тогда нет вовсе, и раньше не
+   * происходило ничего. Читаем буфер сами — нашлись файлы, прикрепляем.
+   */
+  function onKey(event: KeyboardEvent): void {
+    const combo = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    if (!combo || event.key.toLowerCase() !== 'v' && event.code !== 'KeyV') return;
+    if (editing(event.target)) return;
+    void session.pasteNative();
   }
 </script>
 
-<svelte:window onpaste={onPaste} />
+<svelte:window onpaste={onPaste} onkeydown={onKey} />
 
 {#if hovering}
   <div class="drop" aria-hidden="true">

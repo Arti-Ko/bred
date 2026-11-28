@@ -498,6 +498,35 @@ export class Session {
     );
   }
 
+  /**
+   * Вставить из системного буфера силами ядра: файл из Finder или проводника,
+   * снимок экрана. Вебвью такое отдаёт не всегда, а без поля ввода в фокусе —
+   * никогда. Возвращает, нашлось ли что прикрепить.
+   */
+  async pasteNative(): Promise<boolean> {
+    if (!this.spaceId) return false;
+    try {
+      const pasted = await api.pasteAttachments();
+      if (pasted.length === 0) return false;
+      await this.#attachEach(pasted, async (attachment) => attachment);
+      return true;
+    } catch (error) {
+      this.status = errorText(error);
+      return false;
+    }
+  }
+
+  /** Ctrl+C на вложении: файл (картинку — ещё и изображением) в буфер. */
+  async copyAttachment(hash: Id, name: string): Promise<void> {
+    if (!this.spaceId) return;
+    try {
+      await api.copyAttachment(this.spaceId, hash, name);
+      this.#note(`скопировано: ${name}`);
+    } catch (error) {
+      this.#note(errorText(error));
+    }
+  }
+
   async #attachEach<T>(items: T[], prepare: (item: T) => Promise<Attachment>): Promise<void> {
     if (items.length === 0) return;
     if (!this.spaceId) {

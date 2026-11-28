@@ -1092,6 +1092,42 @@ impl App {
         }
     }
 
+    /// Положить вложение в системный буфер — как Ctrl+C на файле в проводнике.
+    pub async fn copy_attachment(&self, space: SpaceId, hash: Id, name: &str) -> Result<()> {
+        let stored = std::path::PathBuf::from(self.download(space, hash).await?);
+        let copy = crate::files::named_copy(&stored, &hash.short(), name)?;
+        let is_image = crate::files::is_image(name);
+        tokio::task::spawn_blocking(move || crate::clip::write(&copy, is_image)).await?
+    }
+
+    /// Прикрепить то, что лежит в системном буфере: файлы или картинку.
+    pub async fn paste_attachments(&self) -> Result<Vec<Attachment>> {
+        let pasted = tokio::task::spawn_blocking(crate::clip::read).await??;
+        match pasted {
+            crate::clip::Pasted::Files(paths) => {
+                let mut out = Vec::with_capacity(paths.len());
+                for path in paths {
+                    out.push(self.attach(&path).await?);
+                }
+                Ok(out)
+            }
+            crate::clip::Pasted::Png(bytes) => {
+                let dir =
+                    std::env::temp_dir().join(format!("bred-paste-{:016x}", rand::random::<u64>()));
+                let result = async {
+                    tokio::fs::create_dir_all(&dir).await?;
+                    let path = dir.join("вставка.png");
+                    tokio::fs::write(&path, bytes).await?;
+                    self.attach(&path).await
+                }
+                .await;
+                let _ = tokio::fs::remove_dir_all(&dir).await;
+                Ok(vec![result?])
+            }
+            crate::clip::Pasted::Nothing => Ok(Vec::new()),
+        }
+    }
+
     pub async fn download(&self, space: SpaceId, hash: Id) -> Result<String> {
         if let Some(path) = self.store.blob_path(hash)? {
             if path.exists() {

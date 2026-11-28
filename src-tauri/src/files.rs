@@ -52,6 +52,20 @@ const EXECUTABLE: &[&str] = &[
     "rpm",
 ];
 
+/// Картинка ли это по имени — для буфера обмена.
+pub fn is_image(name: &str) -> bool {
+    Path::new(name.trim())
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff"
+            )
+        })
+        .unwrap_or(false)
+}
+
 /// Запустила бы система файл с таким именем вместо того, чтобы открыть.
 pub fn is_executable(name: &str) -> bool {
     Path::new(name.trim())

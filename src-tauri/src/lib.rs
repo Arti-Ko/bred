@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod audio;
+pub mod clip;
 pub mod commands;
 pub mod domain;
 pub mod files;
@@ -402,6 +403,8 @@ pub fn run() {
             commands::set_avatar,
             commands::download_attachment,
             commands::open_attachment,
+            commands::copy_attachment,
+            commands::paste_attachments,
             commands::join_call,
             commands::leave_call,
             commands::call_state,

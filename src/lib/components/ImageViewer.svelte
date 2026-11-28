@@ -9,10 +9,11 @@
     onopen: () => void;
     onsave: () => void;
     onreveal: () => void;
+    oncopy: () => void;
     onclose: () => void;
   }
 
-  const { src, name, size, onopen, onsave, onreveal, onclose }: Props = $props();
+  const { src, name, size, onopen, onsave, onreveal, oncopy, onclose }: Props = $props();
 
   /** Подогнать под окно или показать один к одному. */
   let actual = $state(false);
@@ -21,6 +22,9 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       onclose();
+    } else if ((event.ctrlKey || event.metaKey) && (event.code === 'KeyC' || event.key.toLowerCase() === 'c')) {
+      event.preventDefault();
+      oncopy();
     }
   }
 </script>
@@ -42,6 +46,7 @@
     <span class="iv-spacer"></span>
     <button onclick={() => (actual = !actual)}>{actual ? 'по окну' : '1:1'}</button>
     <button onclick={onopen}>открыть</button>
+    <button onclick={oncopy}>копировать</button>
     <button onclick={onsave}>сохранить</button>
     <button onclick={onreveal}>в папке</button>
     <button class="iv-close" onclick={onclose} aria-label="Закрыть">esc ✕</button>

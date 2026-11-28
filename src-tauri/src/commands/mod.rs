@@ -439,6 +439,23 @@ pub async fn open_attachment(
         .map_err(fail)
 }
 
+/// Ctrl+C на вложении: файл (и картинка) — в системный буфер обмена.
+#[tauri::command]
+pub async fn copy_attachment(
+    app: State<'_, Arc<App>>,
+    space: SpaceId,
+    hash: Id,
+    name: String,
+) -> Answer<()> {
+    app.copy_attachment(space, hash, &name).await.map_err(fail)
+}
+
+/// Ctrl+V с файлами или картинкой — читаем системный буфер ядром.
+#[tauri::command]
+pub async fn paste_attachments(app: State<'_, Arc<App>>) -> Answer<Vec<Attachment>> {
+    app.paste_attachments().await.map_err(fail)
+}
+
 #[tauri::command]
 pub async fn download_attachment(
     app: State<'_, Arc<App>>,

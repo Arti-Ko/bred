@@ -1,6 +1,6 @@
 [package]
 name = "bred"
-version = "0.8.14"
+version = "0.8.15"
 description = "БРЕД — Быстрая Ретрансляция Электронных Данных"
 edition = "2021"
 rust-version = "1.91"
@@ -54,6 +54,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
+clipboard-rs = "0.3.5"
 
 # Обновление и перезапуск — только на десктопе. На телефоне сборку ставит
 # магазин, и тащить туда собственный установщик бессмысленно: он там не
