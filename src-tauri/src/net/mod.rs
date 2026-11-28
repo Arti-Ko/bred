@@ -255,9 +255,6 @@ impl Net {
 
         let endpoint = builder.bind().await?;
 
-        if let Some(interface) = direct {
-            bypass::guard(endpoint.clone(), interface);
-        }
         if !hide_ip {
             hint::watch(endpoint.clone());
         }
@@ -267,6 +264,12 @@ impl Net {
         // нет, поэтому ссылку на неё кладём после запуска.
         let host: Arc<std::sync::OnceLock<std::sync::Weak<Net>>> = Arc::default();
         let media = Media::new(ctx.clone(), endpoint.clone());
+        if let Some(interface) = direct {
+            let media = media.clone();
+            bypass::guard(endpoint.clone(), interface, move || {
+                media.active().is_some()
+            });
+        }
         let router = Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
             .accept(sync::SYNC_ALPN, sync::SyncProtocol::new(ctx.clone()))

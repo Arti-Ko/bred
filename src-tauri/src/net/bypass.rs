@@ -95,7 +95,15 @@ const GUARD_HOLD: Duration = Duration::from_secs(120);
 /// хостингах — пинги к ним раз за разом уходят без ответа, звук стоит по 15
 /// секунд (27.11.2026, друг на Windows). Тогда пускаем БРЕД через туннель. Если
 /// и там ретрансляторы молчат или туннель пропал — возвращаемся напрямую.
-pub fn guard(endpoint: iroh::Endpoint, direct: Interface) {
+///
+/// Во время звонка не переключаемся: смена дороги пересоздаёт сокеты и рвёт
+/// прямой путь, а звонку прямой путь ретранслятор и не нужен. 28.11.2026 сторож
+/// увёл БРЕД в VPN посреди прямого звонка — 34 секунды тишины.
+pub fn guard(
+    endpoint: iroh::Endpoint,
+    direct: Interface,
+    in_call: impl Fn() -> bool + Send + 'static,
+) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(GUARD_TICK);
         let mut samples: std::collections::VecDeque<(std::time::Instant, u64)> =
@@ -119,6 +127,11 @@ pub fn guard(endpoint: iroh::Endpoint, direct: Interface) {
             let held = now.duration_since(switched) >= GUARD_HOLD;
             let tunnel = tunnel_present();
 
+            if in_call() && !(through_vpn && !tunnel) {
+                // Заморозки за звонок не копим: после него судим по свежим.
+                samples.clear();
+                continue;
+            }
             let next = decide(through_vpn, frozen, held, tunnel);
             if next == through_vpn {
                 continue;
