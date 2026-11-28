@@ -1324,7 +1324,20 @@ impl Media {
             .values()
             .filter_map(|peer| {
                 let paths = peer.connection.paths();
-                let path = paths.iter().find(|path| path.is_selected())?;
+                // Выбранный путь iroh держит один на человека, а не на
+                // соединение: после переезда пути у медиа-соединения его может
+                // не оказаться вовсе, и собеседник пропадал из окна «Связь» до
+                // перезахода. Тогда берём лучший прямой, иначе любой открытый.
+                let path = paths
+                    .iter()
+                    .find(|path| path.is_selected())
+                    .or_else(|| {
+                        paths
+                            .iter()
+                            .filter(|path| path.is_ip())
+                            .min_by_key(|path| path.stats().rtt)
+                    })
+                    .or_else(|| paths.iter().next())?;
                 let stats = path.stats();
                 Some(Sample {
                     peer: peer.state.author,
