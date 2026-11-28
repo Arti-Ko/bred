@@ -7,6 +7,7 @@ pub mod app;
 pub mod audio;
 pub mod commands;
 pub mod domain;
+pub mod files;
 pub mod http;
 pub mod identity;
 pub mod logs;
@@ -400,6 +401,7 @@ pub fn run() {
             commands::attach_file,
             commands::set_avatar,
             commands::download_attachment,
+            commands::open_attachment,
             commands::join_call,
             commands::leave_call,
             commands::call_state,

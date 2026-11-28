@@ -24,12 +24,13 @@ use crate::{
 
 /// Сколько сообщений отдаём в ленту за раз.
 pub const PAGE: usize = 200;
-/// Потолок на файл, который можно показать прямо в ленте: всё, что больше,
-/// не картинка для превью, а вложение, и гнать его через IPC незачем.
 /// Сколько ждём пригодного для интернета адреса, прежде чем отдать ссылку.
 const LINK_WAIT: Duration = Duration::from_secs(10);
 
-const PREVIEW_LIMIT: u64 = 16 * 1024 * 1024;
+/// Потолок на файл, который можно показать прямо в ленте. Равен порогу, до
+/// которого интерфейс сам тянет картинки (`AUTO_FETCH_LIMIT`): было 16 МБ при
+/// 64 в интерфейсе, и фото от 16 до 64 МБ скачивались, но показывались битыми.
+const PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Как часто ведущий подтверждает состояние общего плеера.
 ///
@@ -1069,6 +1070,28 @@ impl App {
     }
 
     /// Скачать вложение у того, у кого оно есть.
+    /// Открыть вложение системной программой — или показать в папке.
+    ///
+    /// Файл в хранилище лежит под хешем, без расширения, и система не знала бы,
+    /// чем его открыть. Поэтому копия с настоящим именем кладётся в `opened/`
+    /// рядом с хранилищем. Исполняемое не запускаем: чужой `.exe` открылся бы
+    /// одним нажатием — такое только показываем в папке.
+    pub async fn open_attachment(
+        &self,
+        space: SpaceId,
+        hash: Id,
+        name: &str,
+        reveal: bool,
+    ) -> Result<()> {
+        let stored = std::path::PathBuf::from(self.download(space, hash).await?);
+        let copy = crate::files::named_copy(&stored, &hash.short(), name)?;
+        if reveal || crate::files::is_executable(name) {
+            crate::files::reveal(&copy)
+        } else {
+            crate::files::open(&copy)
+        }
+    }
+
     pub async fn download(&self, space: SpaceId, hash: Id) -> Result<String> {
         if let Some(path) = self.store.blob_path(hash)? {
             if path.exists() {

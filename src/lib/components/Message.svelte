@@ -5,6 +5,7 @@
   import { governance } from '../stores/governance.svelte';
   import { AUTO_FETCH_LIMIT, isViewable, previewUrl } from '../previews';
   import EmojiPicker from './EmojiPicker.svelte';
+  import ImageViewer from './ImageViewer.svelte';
 
   interface Props {
     message: MessageRow;
@@ -18,9 +19,10 @@
     hoverActions?: boolean;
     onreact: (emoji: string) => void;
     onreply: () => void;
-    ondownload: (hash: string) => void;
     onthread: () => void;
     onsave: (hash: string, name: string) => void;
+    /** Открыть системной программой; `reveal` — показать в папке. */
+    onopen: (hash: string, name: string, reveal: boolean) => void;
     ondelete: () => void;
   }
 
@@ -31,11 +33,15 @@
     hoverActions = false,
     onreact,
     onreply,
-    ondownload,
     onthread,
     onsave,
+    onopen,
     ondelete,
   }: Props = $props();
+
+  /** Какая картинка открыта на весь экран. */
+  let viewing = $state<string | null>(null);
+  const viewed = $derived(message.attachments.find((file) => file.hash === viewing));
 
   /** Ссылки на превью: подтягиваются по мере появления файлов на диске. */
   let previews = $state<Record<string, string>>({});
@@ -97,6 +103,18 @@
   }
 </script>
 
+{#if viewed && previews[viewed.hash]}
+  <ImageViewer
+    src={previews[viewed.hash]}
+    name={viewed.name}
+    size={size(viewed.size)}
+    onopen={() => onopen(viewed.hash, viewed.name, false)}
+    onsave={() => onsave(viewed.hash, viewed.name)}
+    onreveal={() => onopen(viewed.hash, viewed.name, true)}
+    onclose={() => (viewing = null)}
+  />
+{/if}
+
 <article class="msg" class:selected class:mine>
   <div class="head">
     <span class="who">{message.nick}</span>
@@ -141,7 +159,16 @@
   {#each message.attachments as file (file.hash)}
     {#if previews[file.hash]}
       <figure class="shot">
-        <img src={previews[file.hash]} alt={file.name} loading="lazy" />
+        <button
+          class="shot-open"
+          title="Открыть крупно"
+          onclick={(event) => {
+            event.stopPropagation();
+            viewing = file.hash;
+          }}
+        >
+          <img src={previews[file.hash]} alt={file.name} loading="lazy" />
+        </button>
         <figcaption>
           <span class="nm">{file.name} · {size(file.size)}</span>
           <button
@@ -163,14 +190,19 @@
       <span class="glyph">{file.local ? '▣' : '▢'}</span>
       <span class="name">{file.name}</span>
       <span class="meta">{size(file.size)}</span>
-      {#if !file.local}
-        <button
-          onclick={(event) => {
-            event.stopPropagation();
-            ondownload(file.hash);
-          }}>скачать</button
-        >
-      {/if}
+      <button
+        title={file.local ? 'Открыть программой по умолчанию' : 'Скачать и открыть'}
+        onclick={(event) => {
+          event.stopPropagation();
+          onopen(file.hash, file.name, false);
+        }}>открыть</button
+      >
+      <button
+        onclick={(event) => {
+          event.stopPropagation();
+          onopen(file.hash, file.name, true);
+        }}>в папке</button
+      >
       <button
         onclick={(event) => {
           event.stopPropagation();
@@ -441,6 +473,16 @@
     max-width: min(28rem, 100%);
     border: 1px solid var(--line);
     background: var(--bg-raised);
+  }
+  .shot-open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    cursor: zoom-in;
+  }
+  .shot-open:focus-visible {
+    outline: 1px solid var(--fg-hi);
+    outline-offset: -1px;
   }
   .shot img {
     display: block;

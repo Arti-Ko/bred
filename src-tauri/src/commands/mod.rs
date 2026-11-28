@@ -425,6 +425,20 @@ pub async fn set_avatar(app: State<'_, Arc<App>>, path: String) -> Answer<Attach
         .map_err(fail)
 }
 
+/// Открыть вложение системной программой (`reveal` — показать в папке).
+#[tauri::command]
+pub async fn open_attachment(
+    app: State<'_, Arc<App>>,
+    space: SpaceId,
+    hash: Id,
+    name: String,
+    reveal: bool,
+) -> Answer<()> {
+    app.open_attachment(space, hash, &name, reveal)
+        .await
+        .map_err(fail)
+}
+
 #[tauri::command]
 pub async fn download_attachment(
     app: State<'_, Arc<App>>,

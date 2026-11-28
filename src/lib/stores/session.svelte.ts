@@ -565,6 +565,23 @@ export class Session {
     }
   }
 
+  /**
+   * Открыть вложение системной программой или показать в папке — без
+   * «сохранить» и поиска в проводнике. Не скачан — сначала докачается.
+   */
+  async openAttachment(hash: Id, name: string, reveal: boolean): Promise<void> {
+    if (!this.spaceId) return;
+    this.status = 'открываем…';
+    try {
+      await api.openAttachment(this.spaceId, hash, name, reveal);
+      this.status = '';
+      await this.#loadMessages();
+    } catch (error) {
+      this.#note(errorText(error));
+      this.status = '';
+    }
+  }
+
   /** Удалить своё сообщение. Чужие удалить нельзя — подпись не сойдётся. */
   async deleteMessage(target: Id): Promise<void> {
     if (!this.spaceId) return;

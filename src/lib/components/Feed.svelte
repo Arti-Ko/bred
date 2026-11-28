@@ -128,8 +128,8 @@
           hoverActions={avatars}
           onreact={(emoji) => session.toggleReaction(message, emoji)}
           onreply={() => (session.replyTo = message)}
-          ondownload={(hash) => session.download(hash)}
           onsave={(hash, name) => session.saveAttachment(hash, name)}
+          onopen={(hash, name, reveal) => session.openAttachment(hash, name, reveal)}
           ondelete={() => session.deleteMessage(message.id)}
           onthread={() => session.openThread(message.id)}
         />
