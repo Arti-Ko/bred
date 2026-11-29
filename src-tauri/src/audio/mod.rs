@@ -20,6 +20,7 @@
 //! рабочем пуле tokio шаг плавал бы вместе с нагрузкой сети.
 
 pub mod codec;
+pub mod device;
 pub mod jitter;
 
 use anyhow::{anyhow, Result};
@@ -68,6 +69,10 @@ pub const OUT_HEADER: usize = 4;
 /// Куда уходят закодированные кадры — в сеть: дорожка, кодек, время, байты.
 pub type Outlet = Arc<dyn Fn(Track, u8, i64, &[u8]) + Send + Sync>;
 
+/// Колонки ядра ([`device`]): получают каждый кадр сведения, тишину тоже —
+/// эхоподавлению образец нужен без пропусков.
+pub type NativeOut = Arc<Mutex<dyn FnMut(&[f32]) + Send>>;
+
 /// Пришедший кадр, ещё не разложенный по буферам.
 struct Arrival {
     author: Id,
@@ -94,6 +99,8 @@ struct Shared {
     /// Громкость общего плеера, `f32` в битах.
     music_gain: AtomicU32,
     sink: RwLock<Option<Sender<Vec<u8>>>>,
+    /// Колонки ядра. Есть — звук идёт туда, а не в вебвью.
+    native: RwLock<Option<NativeOut>>,
     send: RwLock<Option<Outlet>>,
     outgoing: Mutex<HashMap<Track, Outgoing>>,
     notices: UnboundedSender<Notice>,
@@ -115,6 +122,7 @@ impl AudioEngine {
             gains: RwLock::new(HashMap::new()),
             music_gain: AtomicU32::new(1.0f32.to_bits()),
             sink: RwLock::new(None),
+            native: RwLock::new(None),
             send: RwLock::new(None),
             outgoing: Mutex::new(HashMap::new()),
             notices,
@@ -134,6 +142,11 @@ impl AudioEngine {
     /// Куда отдавать сведённый звук — в вебвью.
     pub fn set_sink(&self, sink: Sender<Vec<u8>>) {
         *self.shared.sink.write() = Some(sink);
+    }
+
+    /// Колонки ядра вместо вебвью; `None` — снова в вебвью.
+    pub fn set_native(&self, out: Option<NativeOut>) {
+        *self.shared.native.write() = out;
     }
 
     /// Куда отдавать закодированные кадры — в сеть.
@@ -336,6 +349,13 @@ fn tick(shared: &Shared, streams: &mut HashMap<(Id, Track), Stream>, speaking: &
 
     speaking.step(&shared.notices);
 
+    if let Some(native) = shared.native.read().clone() {
+        for sample in mix.iter_mut() {
+            *sample = soft_clip(*sample);
+        }
+        (native.lock())(&mix);
+        return;
+    }
     if !audible {
         return; // играть нечего — и слать нечего, вебвью сам доиграет тишину
     }

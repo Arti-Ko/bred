@@ -646,6 +646,48 @@ pub async fn send_pcm(app: State<'_, Arc<App>>, request: tauri::ipc::Request<'_>
     Ok(())
 }
 
+/// Микрофоны и колонки, которые видит ядро.
+#[tauri::command]
+pub fn audio_devices() -> crate::audio::device::DeviceList {
+    crate::audio::device::list()
+}
+
+/// Звук звонка через ядро: микрофон и колонки мимо окна. Ошибка — интерфейс
+/// вернётся к звуку через вебвью.
+#[tauri::command]
+pub async fn native_audio_start(
+    app: State<'_, Arc<App>>,
+    mic: Option<String>,
+    speaker: Option<String>,
+) -> Answer<()> {
+    let app = app.inner().clone();
+    tokio::task::spawn_blocking(move || app.start_native_audio(mic, speaker))
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(fail)
+}
+
+#[tauri::command]
+pub async fn native_audio_stop(app: State<'_, Arc<App>>) -> Answer<()> {
+    let app = app.inner().clone();
+    tokio::task::spawn_blocking(move || app.native_audio.stop())
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn native_audio_mute(app: State<'_, Arc<App>>, muted: bool) -> Answer<()> {
+    app.native_audio.set_muted(muted);
+    Ok(())
+}
+
+/// «Послушать себя» на звуке ядра.
+#[tauri::command]
+pub fn native_audio_monitor(app: State<'_, Arc<App>>, on: bool) -> Answer<()> {
+    app.native_audio.set_monitor(on);
+    Ok(())
+}
+
 /// Громкость собеседника у себя.
 #[tauri::command]
 pub fn set_voice_volume(app: State<'_, Arc<App>>, author: Id, gain: f32) -> Answer<()> {

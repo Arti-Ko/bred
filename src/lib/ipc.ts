@@ -180,6 +180,7 @@ export type Notice =
   | { kind: 'player'; space: Id }
   /** Кто сейчас говорит в звонке — по громкости его звука у нас. */
   | { kind: 'speaking'; authors: Id[] }
+  | { kind: 'mic-level'; rms: number }
   /** Нас зовут в голосовую комнату. Номер зова — строкой: u64 в JS не влезает. */
   | { kind: 'ring'; space: Id; channel: Id; from: Id; nick: string; id: string }
   /** Звонящий дал отбой. */
@@ -329,6 +330,18 @@ export const api = {
   ring: (to: Id[]) => invoke<number>('ring', { to }),
   /** Громкость собеседника у себя: сводит звук ядро, оно и крутит регулятор. */
   setVoiceVolume: (author: Id, gain: number) => invoke<void>('set_voice_volume', { author, gain }),
+  audioDevices: () =>
+    invoke<{
+      inputs: string[];
+      outputs: string[];
+      default_input: string | null;
+      default_output: string | null;
+    }>('audio_devices'),
+  nativeAudioStart: (mic: string | null, speaker: string | null) =>
+    invoke<void>('native_audio_start', { mic, speaker }),
+  nativeAudioStop: () => invoke<void>('native_audio_stop'),
+  nativeAudioMute: (muted: boolean) => invoke<void>('native_audio_mute', { muted }),
+  nativeAudioMonitor: (on: boolean) => invoke<void>('native_audio_monitor', { on }),
   requestKeyframe: (author: Id, track: 'video' | 'screen') =>
     invoke<void>('request_keyframe', { author, track }),
   /** Связь в звонке: своя с каждым и как её видят остальные. */

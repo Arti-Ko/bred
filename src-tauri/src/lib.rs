@@ -84,6 +84,9 @@ enum UiNotice {
     Speaking {
         authors: Vec<Id>,
     },
+    MicLevel {
+        rms: f32,
+    },
     Ring {
         space: Id,
         channel: Id,
@@ -152,6 +155,7 @@ impl From<Notice> for UiNotice {
             Notice::Keyframe => UiNotice::Keyframe,
             Notice::Bitrate { track, bps } => UiNotice::Bitrate { track, bps },
             Notice::Speaking { authors } => UiNotice::Speaking { authors },
+            Notice::MicLevel { rms } => UiNotice::MicLevel { rms },
             Notice::Ring {
                 space,
                 channel,
@@ -426,6 +430,11 @@ pub fn run() {
             commands::media_stream,
             commands::voice_stream,
             commands::send_pcm,
+            commands::audio_devices,
+            commands::native_audio_start,
+            commands::native_audio_stop,
+            commands::native_audio_mute,
+            commands::native_audio_monitor,
             commands::set_voice_volume,
             commands::request_keyframe,
             commands::call_links,

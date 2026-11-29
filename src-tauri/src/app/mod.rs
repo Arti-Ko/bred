@@ -101,6 +101,8 @@ pub struct App {
     music_beating: std::sync::atomic::AtomicBool,
     /// Звук звонка: кодирование, приём с восстановлением потерь, сведение.
     pub audio: AudioEngine,
+    /// Микрофон и колонки ядра — мимо окна (`audio::device`).
+    pub native_audio: crate::audio::device::NativeAudio,
     /// Последний свой зов в комнату — чтобы дать отбой, выходя из неё.
     ring: parking_lot::Mutex<Option<OwnRing>>,
     /// Аккаунт, к которому привязано это устройство. См. `domain::account`.
@@ -210,6 +212,7 @@ impl App {
                 music: parking_lot::Mutex::new(None),
                 music_beating: std::sync::atomic::AtomicBool::new(false),
                 audio,
+                native_audio: Default::default(),
                 ring: parking_lot::Mutex::new(None),
                 account,
                 reporter: crate::report::Reporter::new(),
@@ -444,6 +447,7 @@ impl App {
             return false;
         };
         self.net.media().leave();
+        self.native_audio.stop();
         let space = trace.space;
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(2),
@@ -779,6 +783,7 @@ impl App {
         if let Some(trace) = trace {
             self.report_call(trace);
         }
+        self.native_audio.stop();
         self.audio.stop();
         if let Some((space, _)) = active {
             self.net.announce_presence(space).await?;
@@ -1090,6 +1095,15 @@ impl App {
         } else {
             crate::files::open(&copy)
         }
+    }
+
+    /// Открыть микрофон и колонки ядром. Имена — из настроек, пусто — системные.
+    pub fn start_native_audio(&self, mic: Option<String>, speaker: Option<String>) -> Result<()> {
+        let notices = self.ctx.notices.clone();
+        let on_level = std::sync::Arc::new(move |rms: f32| {
+            let _ = notices.send(crate::net::Notice::MicLevel { rms });
+        });
+        self.native_audio.start(&self.audio, on_level, mic, speaker)
     }
 
     /// Положить вложение в системный буфер — как Ctrl+C на файле в проводнике.

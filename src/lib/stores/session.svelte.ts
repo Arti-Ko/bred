@@ -1013,6 +1013,9 @@ export class Session {
       case 'speaking':
         call.noteSpeaking(notice.authors);
         break;
+      case 'mic-level':
+        call.takeMicLevel(notice.rms);
+        break;
     }
   }
 

@@ -52,6 +52,8 @@ export class Call {
   channel = $state<Id | null>(null);
   space = $state<Id | null>(null);
   micMuted = $state(false);
+  /** Звук снимает и играет ядро, а не окно. */
+  #native = false;
   camOn = $state(false);
   screenOn = $state(false);
   /** Идёт ли звук вместе с демонстрацией и доступен ли он вообще. */
@@ -146,6 +148,34 @@ export class Call {
    * мигает и читается хуже, чем неподвижный. Наружу отдаём ступеньками, иначе
    * полсотни перерисовок в секунду ради полоски в три пикселя.
    */
+  /** Уровень микрофона от ядра — когда звук снимает оно, а не окно. */
+  takeMicLevel(rms: number): void {
+    if (this.#native && !this.micMuted) this.#takeLevel(rms);
+  }
+
+  /**
+   * Звук через ядро: микрофон и колонки мимо окна. На слабом ноутбуке окно
+   * первым лишается процессора, и раньше вместе с ним вставал звук.
+   *
+   * Не вышло — возвращаемся к звуку через окно: звонок со старым звуком лучше
+   * звонка без звука. `localStorage['bred.webAudio'] = '1'` включает старый
+   * путь принудительно — на крайний случай и для сравнения.
+   */
+  async #startNativeAudio(): Promise<boolean> {
+    try {
+      if (localStorage.getItem('bred.webAudio') === '1') return false;
+    } catch {
+      // нет хранилища — значит, и принудительного старого пути
+    }
+    try {
+      await api.nativeAudioStart(prefs.devices.mic?.label ?? null, prefs.devices.speaker?.label ?? null);
+      return true;
+    } catch (error) {
+      this.status = `звук через ядро не поднялся: ${errorText(error)} — играем через окно`;
+      return false;
+    }
+  }
+
   #takeLevel(rms: number): void {
     const db = 20 * Math.log10(Math.max(rms, 1e-6));
     const value = Math.max(0, Math.min(1, (db - LEVEL_FLOOR_DB) / (LEVEL_TOP_DB - LEVEL_FLOOR_DB)));
@@ -438,8 +468,11 @@ export class Call {
         devices.resolve('camera'),
         devices.resolve('speaker'),
       ]);
-      this.#voice = new VoicePlayer();
-      await this.#voice.start((message) => (this.status = message), speakerId);
+      this.#native = await this.#startNativeAudio();
+      if (!this.#native) {
+        this.#voice = new VoicePlayer();
+        await this.#voice.start((message) => (this.status = message), speakerId);
+      }
       // Возвращаем ранее настроенную громкость, чтобы не крутить её заново.
       for (const [author, value] of Object.entries(prefs.volumes)) {
         void api.setVoiceVolume(author, value).catch(() => undefined);
@@ -451,6 +484,7 @@ export class Call {
 
       this.#capture = new Capture();
       await this.#capture.start({
+        audio: !this.#native,
         video: withVideo && videoSupported(),
         onError: (message) => (this.status = message),
         onLevel: (rms) => this.#takeLevel(rms),
@@ -505,6 +539,7 @@ export class Call {
     this.#capture = null;
     this.#playback = null;
     this.#voice = null;
+    this.#native = false;
     if (this.#poll !== null) {
       window.clearInterval(this.#poll);
       this.#poll = null;
@@ -534,7 +569,8 @@ export class Call {
 
   toggleMic(): void {
     this.micMuted = !this.micMuted;
-    this.#capture?.setMuted(this.micMuted);
+    if (this.#native) void api.nativeAudioMute(this.micMuted).catch(() => undefined);
+    else this.#capture?.setMuted(this.micMuted);
     // Выключенный микрофон отдаёт тишину, и полоска сползёт сама — но не сразу,
     // а за десяток блоков. Заметно: кнопку нажали, индикатор ещё живой.
     if (this.micMuted) {
@@ -577,6 +613,12 @@ export class Call {
     const id = await devices.resolve(kind);
     const report = (message: string) => (this.status = message);
     try {
+      if (this.#native && kind !== 'camera') {
+        // Ядро переоткрывает оба устройства разом: доли секунды тишины.
+        await api.nativeAudioStart(prefs.devices.mic?.label ?? null, prefs.devices.speaker?.label ?? null);
+        if (this.micMuted) await api.nativeAudioMute(true);
+        return;
+      }
       if (kind === 'speaker') {
         await this.#voice?.setSink(id).catch((error) => report(sinkError(error)));
       } else if (kind === 'mic') {

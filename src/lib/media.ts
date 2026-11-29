@@ -251,6 +251,11 @@ function sendPcm(track: number, samples: Float32Array): void {
 
 export interface CaptureOptions {
   video: boolean;
+  /**
+   * Снимать ли микрофон здесь. Нет — его снимает ядро (`audio::device`), а
+   * окно занимается только камерой и демонстрацией.
+   */
+  audio?: boolean;
   onError: (message: string) => void;
   /**
    * Насколько громко звучит собственный микрофон, 0..1.
@@ -446,9 +451,10 @@ export class Capture {
   async start(options: CaptureOptions): Promise<void> {
     this.#onLevel = options.onLevel ?? null;
     this.#cameraId = options.cameraId;
-    this.#stream = await openDevice('audio', MIC, options.micId);
-
-    await this.#startAudio(options.onError);
+    if (options.audio !== false) {
+      this.#stream = await openDevice('audio', MIC, options.micId);
+      await this.#startAudio(options.onError);
+    }
     if (options.video) await this.setCamera(true, options.onError);
   }
 
