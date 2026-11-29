@@ -65,7 +65,7 @@
 </script>
 
 <div class="call-top">
-  <span class="live" aria-hidden="true"></span>
+  <span class="live-dot" aria-hidden="true"></span>
   <b>{channel}</b>
   <span class="count">{people(count)}</span>
   <button class="net {net.grade}" onclick={() => (linksOpen = true)} title="Связь в звонке: кто до кого как дотягивается">
@@ -192,20 +192,37 @@
   .call-top > * {
     pointer-events: auto;
   }
-  .live {
+  /* Пульс — кольцом на transform и opacity: их двигает видеокарта. Раньше
+     анимировалась тень (box-shadow), и окно перерисовывалось 60 раз в секунду
+     весь звонок — на слабом ноутбуке это заметная часть процессора. */
+  .live-dot {
+    position: relative;
     flex: none;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--q-good);
+  }
+  .live-dot::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--q-good);
+    opacity: 0.6;
     animation: pulse 2s ease-out infinite;
+    will-change: transform, opacity;
   }
   @keyframes pulse {
-    0% {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--q-good) 60%, transparent);
+    to {
+      transform: scale(2.75);
+      opacity: 0;
     }
-    100% {
-      box-shadow: 0 0 0 7px transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .live-dot::after {
+      animation: none;
+      opacity: 0;
     }
   }
   .call-top b {
@@ -377,9 +394,4 @@
     opacity: 1;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .live {
-      animation: none;
-    }
-  }
 </style>
