@@ -28,9 +28,13 @@ const ECHO: [&str; 3] = [
 ];
 /// Сколько ждём ответа одного сервиса.
 const ECHO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Первая проверка — когда iroh уже успел спросить ретрансляторы сам.
-const FIRST_CHECK: Duration = Duration::from_secs(15);
-/// Дальше проверяем раз в минуту: сеть могла смениться.
+/// Первая проверка — почти сразу. Было 15 с, и ещё минута до повтора при
+/// неудаче: 29.11.2026 за 70 секунд звонка подсказка не сработала ни разу, и
+/// звонок шёл через замерзающий ретранслятор вместо прямого пути.
+const FIRST_CHECK: Duration = Duration::from_secs(2);
+/// Пока своего адреса нет ни от iroh, ни от подсказки, — спрашиваем часто.
+const SEARCHING: Duration = Duration::from_secs(10);
+/// Адрес есть — проверяем раз в минуту: сеть могла смениться.
 const RECHECK: Duration = Duration::from_secs(60);
 
 /// Следить за внешним адресом, пока жив endpoint.
@@ -43,20 +47,29 @@ pub fn watch(endpoint: Endpoint) {
             if endpoint.is_closed() {
                 return;
             }
-            tokio::time::sleep(RECHECK).await;
+            let wait = if hinted.is_some() || knows_itself(&endpoint, hinted) {
+                RECHECK
+            } else {
+                SEARCHING
+            };
+            tokio::time::sleep(wait).await;
         }
     });
 }
 
-/// Один круг: убрать подсказку, если адрес уже известен, или поставить свежую.
-async fn refresh(endpoint: &Endpoint, hinted: Option<SocketAddr>) -> Option<SocketAddr> {
-    let addr = endpoint.addr();
-    let known = addr
+/// Знает ли iroh свой внешний адрес сам — без нашей подсказки.
+fn knows_itself(endpoint: &Endpoint, hinted: Option<SocketAddr>) -> bool {
+    endpoint
+        .addr()
         .ip_addrs()
         .copied()
         .filter(|a| Some(*a) != hinted)
-        .any(|a| is_public(a.ip()));
-    if known {
+        .any(|a| is_public(a.ip()))
+}
+
+/// Один круг: убрать подсказку, если адрес уже известен, или поставить свежую.
+async fn refresh(endpoint: &Endpoint, hinted: Option<SocketAddr>) -> Option<SocketAddr> {
+    if knows_itself(endpoint, hinted) {
         if let Some(old) = hinted {
             endpoint.remove_external_addr(&old).await;
             tracing::debug!(%old, "внешний адрес известен, подсказка не нужна");
@@ -72,7 +85,7 @@ async fn refresh(endpoint: &Endpoint, hinted: Option<SocketAddr>) -> Option<Sock
         return hinted;
     };
     let Some(ip) = ask_public_ip().await else {
-        tracing::debug!("свой публичный IP узнать не удалось");
+        tracing::info!("свой публичный IP узнать не удалось — прямой путь пока без подсказки");
         return hinted;
     };
     let next = SocketAddr::new(IpAddr::V4(ip), port);
@@ -91,14 +104,16 @@ async fn refresh(endpoint: &Endpoint, hinted: Option<SocketAddr>) -> Option<Sock
 async fn ask_public_ip() -> Option<Ipv4Addr> {
     let client = echo_client()?;
     for url in ECHO {
-        let Ok(resp) = client.get(url).send().await else {
-            continue;
+        let body = match client.get(url).send().await {
+            Ok(resp) => resp.text().await,
+            Err(err) => Err(err),
         };
-        let Ok(body) = resp.text().await else {
-            continue;
-        };
-        if let Some(ip) = parse_ip(&body).filter(|ip| is_public(IpAddr::V4(*ip))) {
-            return Some(ip);
+        match body {
+            Ok(body) => match parse_ip(&body).filter(|ip| is_public(IpAddr::V4(*ip))) {
+                Some(ip) => return Some(ip),
+                None => tracing::info!(url, "сервис IP ответил не адресом"),
+            },
+            Err(err) => tracing::info!(url, %err, "сервис IP не ответил"),
         }
     }
     None
