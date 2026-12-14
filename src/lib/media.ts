@@ -17,6 +17,7 @@
 // ядре, на Opus 1.6. Сюда возвращается один готовый поток, и его играет
 // ворклет в потоке аудиорендера.
 
+import { binaryPayload } from './ipc';
 import { invoke, Channel } from '@tauri-apps/api/core';
 
 /** Разметка кадра. Должна совпадать с `net::media` в Rust. */
@@ -227,7 +228,7 @@ function unpack(raw: Uint8Array): IncomingFrame | null {
 
 async function send(frame: Uint8Array): Promise<void> {
   // Сырой ArrayBuffer вместо JSON: видео в base64 стоило бы трети трафика.
-  await invoke('send_media', frame);
+  await invoke('send_media', binaryPayload(frame));
 }
 
 /**
@@ -244,7 +245,7 @@ function sendPcm(track: number, samples: Float32Array): void {
     const clamped = Math.max(-1, Math.min(1, samples[i]));
     view.setInt16(1 + i * 2, Math.round(clamped * 32767), true);
   }
-  void invoke('send_pcm', out).catch(() => undefined);
+  void invoke('send_pcm', binaryPayload(out)).catch(() => undefined);
 }
 
 // ── исходящий поток ─────────────────────────────────────────────────────────
@@ -433,6 +434,8 @@ export class Capture {
    * голос, а заодно молча обрывалась идущая демонстрация экрана.
    */
   #camera: MediaStream | null = null;
+  #cameraRequest = 0;
+  #disposed = false;
   #cameraStop: (() => void) | null = null;
   #screenStream: MediaStream | null = null;
   #screenStop: (() => void) | null = null;
@@ -460,6 +463,8 @@ export class Capture {
 
   /** Включить или выключить камеру, не трогая микрофон и демонстрацию. */
   async setCamera(on: boolean, onError: (message: string) => void): Promise<void> {
+    if (on && this.#disposed) return;
+    const request = ++this.#cameraRequest;
     if (!on) {
       try {
         this.#cameraStop?.();
@@ -475,13 +480,23 @@ export class Capture {
     }
     if (this.#camera) return;
     const camera = await openDevice('video', CAMERA_SHAPE, this.#cameraId);
+    if (request !== this.#cameraRequest || this.#disposed) {
+      camera.getTracks().forEach(track => track.stop());
+      return;
+    }
     this.#camera = camera;
-    const track = camera.getVideoTracks()[0];
-    if (!track) return;
-    await this.#videoTrackPump(track, 'video', TRACK_VIDEO, CAMERA, onError, (stop) => (this.#cameraStop = stop));
+    try {
+      const track = camera.getVideoTracks()[0];
+      if (!track) throw new Error('Камера не вернула видеопоток');
+      await this.#videoTrackPump(track, 'video', TRACK_VIDEO, CAMERA, onError, (stop) => (this.#cameraStop = stop));
+    } catch (error) {
+      if (this.#camera === camera) await this.setCamera(false, onError);
+      throw error;
+    }
   }
 
   stop(): void {
+    this.#disposed = true;
     this.stopScreen();
     void this.setCamera(false, () => undefined);
     // Каждый шаг остановки — независимый: падение одного не должно оставлять
@@ -796,6 +811,7 @@ export class Capture {
   ): Promise<void> {
     let frames = 0;
     let codec = await pickCodec(config);
+    if (this.#disposed || track.readyState === "ended") return;
     const encoder = new VideoEncoder({
       output: (chunk) => {
         const data = new Uint8Array(chunk.byteLength);
@@ -822,6 +838,12 @@ export class Capture {
     video.srcObject = new MediaStream([track]);
     video.muted = true;
     await video.play();
+    if (this.#disposed || this.#lanes.get(lane) !== entry) {
+      video.pause();
+      video.srcObject = null;
+      shut(encoder);
+      return;
+    }
 
     let running = true;
     let encodedAt = 0;
@@ -1226,6 +1248,7 @@ export class Playback {
       this.#lastFrame.delete(key);
 
       const canvas = this.#canvases.get(key);
+      if (canvas) delete canvas.dataset.live;
       canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
 
       if (key.startsWith('screen:')) {
@@ -1245,6 +1268,7 @@ export class Playback {
     }
     if (canvas.width !== image.displayWidth) canvas.width = image.displayWidth;
     if (canvas.height !== image.displayHeight) canvas.height = image.displayHeight;
+    if (!canvas.dataset.live) canvas.dataset.live = 'true';
     canvas.getContext('2d')?.drawImage(image, 0, 0);
     image.close();
   }

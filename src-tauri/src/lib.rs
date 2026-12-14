@@ -3,8 +3,11 @@
 //! Мессенджер без сервера: узлы находят друг друга сами и обмениваются
 //! подписанными событиями напрямую.
 
+#[cfg(target_os = "android")]
+mod android;
 pub mod app;
 pub mod audio;
+#[cfg(desktop)]
 pub mod clip;
 pub mod commands;
 pub mod domain;
@@ -30,6 +33,64 @@ fn not_found() -> tauri::http::Response<Vec<u8>> {
         .status(404)
         .body(Vec::new())
         .expect("пустой ответ собирается всегда")
+}
+
+// WKWebView запрашивает начало и конец фильма отдельно, в том числе для MP4.
+fn attachment_response(
+    bytes: Vec<u8>,
+    mime: String,
+    range: Option<&str>,
+) -> tauri::http::Response<Vec<u8>> {
+    let len = bytes.len();
+    let mut response = tauri::http::Response::builder()
+        .header("Content-Type", mime)
+        .header("Accept-Ranges", "bytes")
+        .header("Cache-Control", "max-age=31536000, immutable");
+    let requested = range
+        .and_then(|s| s.strip_prefix("bytes="))
+        .and_then(|s| s.split_once('-'));
+    let body = if let Some((a, b)) = requested {
+        let span = if a.is_empty() {
+            b.parse::<usize>()
+                .ok()
+                .map(|n| (len.saturating_sub(n), len))
+        } else {
+            a.parse::<usize>().ok().and_then(|start| {
+                let end = if b.is_empty() {
+                    len
+                } else {
+                    b.parse::<usize>().ok()?.saturating_add(1).min(len)
+                };
+                Some((start, end))
+            })
+        };
+        let Some((start, end)) = span.filter(|(start, end)| start < end) else {
+            return response
+                .status(416)
+                .header("Content-Range", format!("bytes */{len}"))
+                .body(Vec::new())
+                .unwrap_or_else(|_| not_found());
+        };
+        response = response
+            .status(206)
+            .header("Content-Range", format!("bytes {start}-{}/{len}", end - 1));
+        bytes[start..end].to_vec()
+    } else {
+        bytes
+    };
+    response
+        .header("Content-Length", body.len())
+        .body(body)
+        .unwrap_or_else(|_| not_found())
+}
+
+#[test]
+fn round_video_ranges() {
+    let read = |range| attachment_response(vec![1, 2, 3, 4], "video/mp4".into(), Some(range));
+    assert_eq!(read("bytes=0-1").body(), &[1, 2]);
+    assert_eq!(read("bytes=-2").body(), &[3, 4]);
+    assert_eq!(read("bytes=2-").status(), 206);
+    assert_eq!(read("bytes=9-").status(), 416);
 }
 
 /// Причина, по которой приложение не смогло подняться.
@@ -341,12 +402,11 @@ pub fn run() {
             };
 
             match app.attachment_file(hash) {
-                Some((bytes, mime)) => tauri::http::Response::builder()
-                    .status(200)
-                    .header("Content-Type", mime)
-                    .header("Cache-Control", "max-age=31536000, immutable")
-                    .body(bytes)
-                    .unwrap_or_else(|_| not_found()),
+                Some((bytes, mime)) => attachment_response(
+                    bytes,
+                    mime,
+                    request.headers().get("range").and_then(|h| h.to_str().ok()),
+                ),
                 None => not_found(),
             }
         })
@@ -390,6 +450,8 @@ pub fn run() {
             commands::open_direct,
             commands::personal_link,
             commands::open_direct_link,
+            commands::reset_media_permissions,
+            commands::open_camera_privacy,
             commands::list_emojis,
             commands::add_emoji,
             commands::remove_emoji,
@@ -413,6 +475,12 @@ pub fn run() {
             commands::leave_call,
             commands::call_state,
             commands::ring,
+            commands::offer_link,
+            commands::pending_link,
+            commands::cancel_link,
+            commands::link_code,
+            commands::approve_link,
+            commands::accept_link,
             commands::account_info,
             commands::report_info,
             commands::report_files,

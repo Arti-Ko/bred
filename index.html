@@ -2,10 +2,18 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>БРЕД</title>
+    <style>
+      html { background: #0a0a0a; }
+      #boot a { visibility: hidden; animation: show-retry 0s 8s forwards; }
+      @keyframes show-retry { to { visibility: visible; } }
+    </style>
   </head>
   <body>
+    <div id="boot" style="position:fixed;inset:0;display:grid;place-content:center;gap:24px;text-align:center;background:#0a0a0a;color:#eee;font:16px system-ui">
+      <a style="color:inherit" href="./index.html">Повторить загрузку</a>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

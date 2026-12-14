@@ -83,6 +83,44 @@ export function loneSticker(body: string, known: Record<string, { sticker: boole
   return found?.sticker ? match[1] : null;
 }
 
+// В старых сообщениях есть только имя, в новых сохраняем ещё и хеш картинки.
+export function stickerFile(name: string, hash: string) {
+  // Те же обозначения неизвестных размера и формата, что у EmojiAdd в хранилище.
+  return { name: 'bred-sticker-' + name, hash, mime: 'image/*', size: 0 };
+}
+
+export function messageSticker(
+  message: { body: string; deleted: boolean; attachments: { hash: string; name: string; mime: string }[] },
+  known: Record<string, { sticker: boolean; hash: string }>,
+) {
+  if (message.deleted) return null;
+  const name = LONE.exec(message.body.trim())?.[1];
+  if (!name) return null;
+  const [file] = message.attachments;
+  if (message.attachments.length === 1 && file.mime === 'image/*' && file.name === stickerFile(name, file.hash).name) {
+    return { name, hash: file.hash, attached: true };
+  }
+  return known[name]?.sticker ? { name, hash: known[name].hash, attached: false } : null;
+}
+
+export function voiceNote(message: {
+  deleted: boolean; body: string; attachments: { hash: string; name: string; mime: string }[];
+}): string | null {
+  if (message.deleted || message.body || message.attachments.length !== 1) return null;
+  const [file] = message.attachments;
+  const ext = /^bred-voice-\d+\.(weba|m4a)$/.exec(file.name)?.[1];
+  return ext && file.mime === (ext === 'weba' ? 'audio/webm' : 'audio/mp4') ? file.hash : null;
+}
+
+export function roundVideo(message: {
+  deleted: boolean; body: string; attachments: { hash: string; name: string; mime: string }[];
+}): string | null {
+  if (message.deleted || message.body || message.attachments.length !== 1) return null;
+  const [file] = message.attachments;
+  const ext = /^bred-round-\d+\.(mp4|webm)$/.exec(file.name)?.[1];
+  return ext && file.mime === 'video/' + ext ? file.hash : null;
+}
+
 export function chunks(body: string): Chunk[] {
   const parts = body.split('```');
   return parts

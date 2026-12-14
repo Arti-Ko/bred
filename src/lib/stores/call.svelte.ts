@@ -49,6 +49,7 @@ export interface Participant {
 
 export class Call {
   active = $state(false);
+  startedAt = $state(0);
   channel = $state<Id | null>(null);
   space = $state<Id | null>(null);
   micMuted = $state(false);
@@ -82,7 +83,15 @@ export class Call {
   stream = $state<MediaStream | null>(null);
   /** Своя демонстрация — для маленького превью у себя. */
   screenStream = $state<MediaStream | null>(null);
-  status = $state('');
+  #status = $state('');
+  #statusTimer?: ReturnType<typeof setTimeout>;
+
+  get status(): string { return this.#status; }
+  set status(text: string) {
+    clearTimeout(this.#statusTimer);
+    this.#status = text;
+    if (text) this.#statusTimer = setTimeout(() => { this.#status = ''; }, 5000);
+  }
   /** Чего не хватает платформе. Непусто — звонки недоступны, и надо сказать честно. */
   gaps = $state<string[]>([]);
   /**
@@ -495,6 +504,7 @@ export class Call {
       await api.joinCall(space, channel);
 
       this.stream = this.#capture.stream;
+      this.startedAt = Date.now();
       this.active = true;
       this.space = space;
       this.channel = channel;
@@ -639,12 +649,19 @@ export class Call {
       this.status = 'эта платформа не умеет кодировать картинку — звонок остаётся голосовым';
       return;
     }
+    const capture = this.#capture;
     try {
-      await this.#capture.setCamera(next, (message) => (this.status = message));
-      this.stream = this.#capture.stream;
-      this.camOn = next;
+      await capture.setCamera(next, (message) => {
+        if (capture === this.#capture) this.status = message;
+      });
+      if (capture !== this.#capture) return;
+      this.stream = capture.stream;
+      this.camOn = next && !!this.stream;
     } catch (error) {
-      this.status = errorText(error);
+      if (capture !== this.#capture) return;
+      this.status = error instanceof Error && error.name === 'NotAllowedError'
+        ? 'Нет доступа к камере. Повторите запрос в настройках устройств.'
+        : errorText(error);
     }
   }
 

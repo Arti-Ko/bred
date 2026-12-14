@@ -3,6 +3,8 @@
 // Живут только на этом устройстве и в лог событий не попадают: это про то, как
 // человеку удобно смотреть, а не про то, что произошло в переписке.
 
+import { mobile } from '../platform';
+
 const STORAGE_KEY = 'bred.prefs';
 
 /** Игры, победа в любой из которых открывает адекватный режим. */
@@ -44,7 +46,7 @@ const DEFAULTS: Stored = {
   soundOnMessage: true,
   volumes: {},
   musicVolume: 0.7,
-  adequate: false,
+  adequate: mobile,
   trophies: [],
   devices: { mic: null, camera: null, speaker: null },
 };
@@ -112,7 +114,8 @@ export class Prefs {
   }
 
   get unlocked(): boolean {
-    return this.trophies.length > 0;
+    // На телефоне адекватный режим доступен с первого запуска.
+    return mobile || this.trophies.length > 0;
   }
 
   /** Записать победу и сразу включить то, ради чего играли. */

@@ -451,3 +451,10 @@
   outline: 2px solid var(--edge);
   outline-offset: 1px;
 }
+
+@media (max-width: 560px) {
+  :root[data-skin='adequate'] .msg { margin-inline: 0; padding-inline: 8px; }
+  :root[data-skin='adequate'] .file { flex-wrap: wrap; gap: 6px; }
+  :root[data-skin='adequate'] .file .name { flex-basis: 55%; }
+  :root[data-skin='adequate'] .file button { min-height: 36px; }
+}

@@ -44,7 +44,8 @@ const inflight = new Map<Id, Promise<string | null>>();
  * Раньше адрес отдавался сразу: у получателя файл ещё не был скачан, браузер
  * получал 404 и рисовал вопросительный знак — навсегда, повторять было некому.
  */
-export async function previewUrl(hash: Id, space: Id | null): Promise<string | null> {
+export async function previewUrl(hash: Id, space: Id | null, retry = false): Promise<string | null> {
+  if (retry) cache.delete(hash);
   const ready = cache.get(hash);
   if (ready) return ready;
 

@@ -16,6 +16,7 @@ pub mod dns;
 mod hint;
 pub mod invite;
 mod lan;
+pub mod link;
 pub mod media;
 pub mod quality;
 pub mod ring;
@@ -169,6 +170,7 @@ const BLOB_BACKOFF: [Duration; 4] = [
 ];
 
 pub struct Net {
+    pub links: link::Links,
     endpoint: Endpoint,
     gossip: Gossip,
     lookup: MemoryLookup,
@@ -230,19 +232,6 @@ impl Net {
             .dns_resolver(dns::resolver(ctx.store.clone()))
             .address_lookup(lookup.clone());
 
-        // Второй каталог адресов — распределённая таблица Mainline, та самая, в
-        // которой двадцать лет живут торренты. Она не принадлежит никому: её
-        // нельзя выключить и нельзя заблокировать целиком, в отличие от одного
-        // чужого домена, на котором мы висели до сих пор. Работает рядом с
-        // прежним поиском, а не вместо: чей ответ придёт первым, тот и годится.
-        match iroh_mainline_address_lookup::DhtAddressLookup::builder()
-            .secret_key(ctx.identity.secret().clone())
-            .build()
-        {
-            Ok(dht) => builder = builder.address_lookup(dht),
-            Err(err) => tracing::warn!(%err, "распределённый каталог адресов недоступен"),
-        }
-
         // Только через ретранслятор: прямые пути отключены, и собеседники видят
         // адрес ретранслятора, а не наш. Включается в настройках («Скрывать мой
         // IP») или переменной окружения — для проверок: на одной машине прямой
@@ -254,6 +243,28 @@ impl Net {
         }
 
         let endpoint = builder.bind().await?;
+
+        // Mainline разрешает имена начальных узлов синхронно. Медленный DNS
+        // не должен задерживать открытие базы, UI и подключение к ретранслятору.
+        let secret = ctx.identity.secret().clone();
+        let endpoint_for_dht = endpoint.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                iroh_mainline_address_lookup::DhtAddressLookup::builder()
+                    .secret_key(secret)
+                    .build()
+            })
+            .await;
+            match result {
+                Ok(Ok(dht)) => {
+                    if let Ok(services) = endpoint_for_dht.address_lookup() {
+                        services.add(dht);
+                    }
+                }
+                Ok(Err(err)) => tracing::warn!(%err, "распределённый каталог адресов недоступен"),
+                Err(err) => tracing::warn!(%err, "не удалось запустить поиск адресов"),
+            }
+        });
 
         if !hide_ip {
             hint::watch(endpoint.clone());
@@ -270,7 +281,9 @@ impl Net {
                 media.active().is_some()
             });
         }
+        let links = link::Links::default();
         let router = Router::builder(endpoint.clone())
+            .accept(link::ALPN, links.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
             .accept(sync::SYNC_ALPN, sync::SyncProtocol::new(ctx.clone()))
             .accept(blobs::BLOB_ALPN, blobs::BlobProtocol::new(ctx.clone()))
@@ -292,6 +305,7 @@ impl Net {
         ));
 
         let net = Arc::new(Self {
+            links,
             endpoint,
             gossip,
             lookup,

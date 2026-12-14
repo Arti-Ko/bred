@@ -29,6 +29,8 @@ pub struct ChannelRow {
     pub category: String,
     pub voice: bool,
     pub unread: i64,
+    pub preview: Option<String>,
+    pub last_ts: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

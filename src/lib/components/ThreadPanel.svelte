@@ -1,6 +1,8 @@
 <script lang="ts">
   import { session } from '../stores/session.svelte';
-  import { chunks, timecode } from '../format';
+  import Sticker from '../components/Sticker.svelte';
+  import RoundVideo from "../components/RoundVideo.svelte";
+  import { voiceNote, roundVideo, chunks, messageSticker, timecode } from '../format';
 </script>
 
 {#if session.threadRoot}
@@ -17,13 +19,21 @@
             <span class="who">{message.nick}</span>
             <time>{timecode(message.ts)}</time>
           </div>
-          {#each chunks(message.body) as part (part.text)}
-            {#if part.code}
-              <pre class="selectable">{part.text}</pre>
-            {:else}
-              <div class="text selectable">{part.text}</div>
-            {/if}
-          {/each}
+          {#if voiceNote(message)}
+            <RoundVideo audio hash={voiceNote(message)!} />
+          {:else if roundVideo(message)}
+            <RoundVideo hash={roundVideo(message)!} />
+          {:else if messageSticker(message, session.emojiMap)}
+            <Sticker {...messageSticker(message, session.emojiMap)!} />
+          {:else}
+            {#each chunks(message.body) as part (part.text)}
+              {#if part.code}
+                <pre class="selectable">{part.text}</pre>
+              {:else}
+                <div class="text selectable">{part.text}</div>
+              {/if}
+            {/each}
+          {/if}
         </article>
         {#if index === 0}
           <div class="split">─── ответы ───</div>

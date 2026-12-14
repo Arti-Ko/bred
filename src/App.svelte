@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RoundRecorder from "./lib/components/RoundRecorder.svelte";
   import CallPanel from './lib/components/CallPanel.svelte';
   import ChannelPane from './lib/components/ChannelPane.svelte';
   import Feed from './lib/components/Feed.svelte';
@@ -13,6 +14,10 @@
   import ReportForm from './lib/components/ReportForm.svelte';
   import { news } from './lib/stores/news.svelte';
   import Shell from './lib/adequate/Shell.svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { mobile } from './lib/platform';
+  const narrow = new MediaQuery('(max-width: 700px)');
+  const handset = $derived(mobile || narrow.current);
   import { call } from './lib/stores/call.svelte';
   import { prefs } from './lib/stores/prefs.svelte';
   import { session } from './lib/stores/session.svelte';
@@ -48,12 +53,33 @@
     void news.init();
   }
 
-  $effect(() => {
-    void api
-      .lockState()
-      .catch(() => false)
-      .then((closed) => (closed ? (locked = true) : start()));
-  });
+  // При холодном старте WebView может опередить мост команд Android.
+  // До подтверждения состояния замка переписку не открываем.
+  let startupFailed = $state(false);
+  async function checkLock(): Promise<void> {
+    startupFailed = false;
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      let timer: number | undefined;
+      try {
+        const closed = await Promise.race([
+          api.lockState(),
+          new Promise<null>(resolve => {
+            timer = window.setTimeout(() => resolve(null), 1500);
+          }),
+        ]);
+        if (closed === true) { locked = true; return; }
+        if (closed === false) { start(); return; }
+      } catch {
+        // Мост ещё не готов, пока Android создаёт окно.
+      } finally {
+        window.clearTimeout(timer);
+      }
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+    startupFailed = true;
+  }
+  $effect(() => { void checkLock(); });
 
   // Победа в отдельном окне боя. Трофей и оформление живут в главном окне,
   // поэтому окно боя только сообщает о ней событием.
@@ -193,7 +219,14 @@
 
 <svelte:window onkeydown={(event) => locked === false && onGlobalKey(event)} />
 
-{#if locked}
+{#if locked === null}
+  {#if startupFailed}
+    <div class="starting" role="alert">
+      Не удалось проверить блокировку
+      <button onclick={checkLock}>Повторить</button>
+    </div>
+  {/if}
+{:else if locked}
   <LockScreen onunlock={start} />
 {:else if locked === false}
 
@@ -205,7 +238,7 @@
 <ReportForm />
 <NewsToast />
 
-{#if settingsOpen && !prefs.adequate}
+{#if settingsOpen && !prefs.adequate && !handset}
   <Settings onclose={() => (settingsOpen = false)} onarcade={openArcade} />
 {/if}
 
@@ -214,11 +247,11 @@
   <Arcade onclose={closeArcade} />
 {/if}
 
-{#if prefs.adequate}
+{#if prefs.adequate || handset}
   <!-- Адекватный режим — другой каркас, а не перекраска: у каждого действия
        появляется своё место, и командная строка перестаёт быть единственным
        входом. Сама она остаётся: строка со слэшем уходит тем же путём. -->
-  <Shell
+  <Shell phone={handset}
     {settingsOpen}
     onsettings={() => (settingsOpen = true)}
     onclosesettings={() => (settingsOpen = false)}
@@ -287,6 +320,7 @@
 
   <div class="prompt">
     <button class="clip" onclick={() => session.attach()} title="прикрепить файл [^U]">+</button>
+    <RoundRecorder />
     <div class="picker-anchor">
       <button class="clip" onclick={() => (pickerOpen = !pickerOpen)} title="эмодзи">☺</button>
       {#if pickerOpen}
@@ -343,6 +377,8 @@
 {/if}
 
 <style>
+  .starting { height:100%; display:grid; place-content:center; justify-items:center; gap:18px; color:var(--fg-dim); }
+  .starting button { background:var(--inv-bg); color:var(--inv-fg); padding:14px 24px; }
   .term {
     height: 100vh;
     display: grid;

@@ -6,7 +6,9 @@
 
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
-  import { chunks, timecode } from '../format';
+  import Sticker from '../components/Sticker.svelte';
+  import RoundVideo from "../components/RoundVideo.svelte";
+  import { voiceNote, roundVideo, chunks, messageSticker, timecode } from '../format';
   import { session } from '../stores/session.svelte';
 
   const replies = $derived(session.thread.slice(1));
@@ -44,13 +46,21 @@
         <Avatar id={root.author} nick={root.nick} />
         <div class="side">
           <div class="who"><b>{root.nick}</b><time>{timecode(root.ts)}</time></div>
-          {#each chunks(root.body) as part (part.text)}
-            {#if part.code}
-              <pre class="selectable">{part.text}</pre>
-            {:else}
-              <div class="text selectable">{part.text}</div>
-            {/if}
-          {/each}
+          {#if voiceNote(root)}
+            <RoundVideo audio hash={voiceNote(root)!} />
+          {:else if roundVideo(root)}
+            <RoundVideo hash={roundVideo(root)!} />
+          {:else if messageSticker(root, session.emojiMap)}
+            <Sticker {...messageSticker(root, session.emojiMap)!} />
+          {:else}
+            {#each chunks(root.body) as part (part.text)}
+              {#if part.code}
+                <pre class="selectable">{part.text}</pre>
+              {:else}
+                <div class="text selectable">{part.text}</div>
+              {/if}
+            {/each}
+          {/if}
         </div>
       </article>
       <div class="split">
@@ -63,13 +73,21 @@
         <Avatar id={message.author} nick={message.nick} size="sm" />
         <div class="side">
           <div class="who"><b>{message.nick}</b><time>{timecode(message.ts)}</time></div>
-          {#each chunks(message.body) as part (part.text)}
-            {#if part.code}
-              <pre class="selectable">{part.text}</pre>
-            {:else}
-              <div class="text selectable">{part.text}</div>
-            {/if}
-          {/each}
+          {#if voiceNote(message)}
+            <RoundVideo audio hash={voiceNote(message)!} />
+          {:else if roundVideo(message)}
+            <RoundVideo hash={roundVideo(message)!} />
+          {:else if messageSticker(message, session.emojiMap)}
+            <Sticker {...messageSticker(message, session.emojiMap)!} />
+          {:else}
+            {#each chunks(message.body) as part (part.text)}
+              {#if part.code}
+                <pre class="selectable">{part.text}</pre>
+              {:else}
+                <div class="text selectable">{part.text}</div>
+              {/if}
+            {/each}
+          {/if}
         </div>
       </article>
     {/each}

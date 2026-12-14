@@ -703,6 +703,8 @@
   /* Чужой экран нельзя обрезать под пропорции плитки: смысл демонстрации в
      том, чтобы прочитать, что на ней, а `cover` срезает края — как раз там,
      где панели и меню. Своё превью — так же. */
+  .call.expanded .tile video,
+  .call.expanded .tile canvas,
   .tile.wide canvas,
   .tile.own-screen video {
     object-fit: contain;

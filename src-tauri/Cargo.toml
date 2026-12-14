@@ -1,15 +1,14 @@
 [package]
 name = "bred"
-version = "0.9.0"
+version = "0.10.0"
 description = "БРЕД — Быстрая Ретрансляция Электронных Данных"
 edition = "2021"
 rust-version = "1.91"
 
 [lib]
 name = "bred_lib"
-# staticlib нужен только для мобильных целей: на десктопе это лишние
-# сотни мегабайт в каждой сборке.
-crate-type = ["cdylib", "rlib"]
+# Xcode линкует статическую библиотеку, Android загружает cdylib.
+crate-type = ["cdylib", "rlib", "staticlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -54,7 +53,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
-clipboard-rs = "0.3.5"
 cpal = "0.18.2"
 sonora = "0.3.0"
 ringbuf = "0.4"
@@ -62,7 +60,12 @@ ringbuf = "0.4"
 # Обновление и перезапуск — только на десктопе. На телефоне сборку ставит
 # магазин, и тащить туда собственный установщик бессмысленно: он там не
 # соберётся и не нужен.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+rustls-platform-verifier = "0.7"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+clipboard-rs = "0.3.5"
 tauri-plugin-process = "2.3.1"
 tauri-plugin-updater = "2.10.1"
 
@@ -84,11 +87,14 @@ objc2-screen-capture-kit = "0.3.2"
 # Захват звука чужого приложения и медиа-клавиши на Windows: петля по процессу
 # в WASAPI плюс `SendInput`. Список возможностей узкий намеренно — привязки
 # генерируются по нему, и лишние заметно удлиняют сборку.
-[target.'cfg(target_os = "windows")'.dependencies]
-# Своей криптографии у SQLCipher на Windows нет — OpenSSL собирается вместе с ним.
+[target.'cfg(any(target_os = "android", target_os = "windows"))'.dependencies]
 rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
 # Ключ базы — в диспетчере учётных данных: его защищает вход в Windows.
 keyring = { version = "3", features = ["windows-native"] }
+webview2-com = "0.38.2"
+windows-core-wv = { package = "windows-core", version = "0.61" }
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CameraRecovery from "../components/CameraRecovery.svelte";
+  import LinkedDevices from "../components/LinkedDevices.svelte";
   // Настройки в адекватном режиме: разделы слева, содержимое справа.
   //
   // Раньше всё шло одной лентой, и микрофон соседствовал с код-паролем.
@@ -19,6 +21,7 @@
   import { news } from '../stores/news.svelte';
   import { prefs } from '../stores/prefs.svelte';
   import { report } from '../stores/report.svelte';
+  import { mobile } from '../platform';
   import { session } from '../stores/session.svelte';
   import { updates } from '../stores/updates.svelte';
   import { MicTest } from '../mictest';
@@ -203,6 +206,7 @@
             </button>
           </div>
         </div>
+        <LinkedDevices />
       {:else if tab === 'media'}
         <h2>Звук и видео</h2>
         <div class="block">
@@ -225,14 +229,16 @@
               {/if}
             </label>
           {/each}
-          {#if devices.hidden('camera')}
-            <button class="row-btn" onclick={() => devices.reveal()}>
-              <span class="label">
-                <b>Показать камеры</b>
-                <span>камера включится на миг — без этого система не называет их</span>
-              </span>
+          <button class="row-btn" disabled={devices.requesting} onclick={() => devices.reveal()}>
+            Проверить камеру и микрофон
+          </button>
+          {#if devices.canReset}
+      <CameraRecovery />
+            <button class="row-btn" disabled={devices.requesting} onclick={() => devices.reveal(true)}>
+              Сбросить разрешения и запросить заново
             </button>
           {/if}
+          <p role="status">{devices.permissionMessage || 'При проверке микрофон и камера включатся на мгновение.'}</p>
           {#if devices.error}<p class="error">{devices.error}</p>{/if}
         </div>
         <div class="block">
@@ -263,6 +269,11 @@
         </div>
       {:else if tab === 'look'}
         <h2>Интерфейс</h2>
+        {#if mobile}
+          <button class="row-btn" disabled={session.notificationsEnabled} onclick={()=>session.setupNotifications(true)}>
+            {session.notificationsEnabled ? 'Уведомления разрешены' : 'Разрешить уведомления'}
+          </button>
+        {/if}
         <div class="block">
           <div class="switch">
             <span class="label">

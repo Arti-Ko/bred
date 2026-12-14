@@ -123,7 +123,7 @@
         {/if}
         <Message
           {message}
-          mine={message.author === session.me}
+          mine={session.ownDevices.includes(message.author)}
           selected={selectedId === message.id}
           hoverActions={avatars}
           onreact={(emoji) => session.toggleReaction(message, emoji)}

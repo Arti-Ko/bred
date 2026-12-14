@@ -4,6 +4,8 @@
 // же, и идентификаторы годятся только для него. Выбор хранится в prefs, а
 // здесь — то, что подключено прямо сейчас, и сопоставление одного с другим.
 
+import { invoke } from '@tauri-apps/api/core';
+import { native } from '../platform';
 import { prefs, type ChosenDevice, type DeviceKind } from './prefs.svelte';
 
 export interface DeviceOption {
@@ -113,16 +115,38 @@ class DevicesStore {
    * Микрофон и камеру спрашиваем порознь: без камеры совместный запрос упал бы
    * целиком, и микрофоны так и остались бы безымянными.
    */
-  async reveal(): Promise<void> {
-    for (const constraints of [{ audio: true }, { video: true }] as MediaStreamConstraints[]) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-        stream.getTracks().forEach((track) => track.stop());
-      } catch {
-        // Нет такого устройства или отказали — у остальных названия всё равно появятся.
+  readonly canReset = native && /Windows NT/i.test(navigator.userAgent);
+  requesting = $state(false);
+  permissionMessage = $state('');
+
+  async reveal(reset = false): Promise<void> {
+    if (this.requesting) return;
+    this.requesting = true;
+    this.permissionMessage = '';
+    try {
+      if (reset) await invoke('reset_media_permissions');
+      const failures: string[] = [];
+      for (const kind of ['audio', 'video'] as const) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ [kind]: true });
+          stream.getTracks().forEach(track => track.stop());
+        } catch (error) {
+          const device = kind === 'audio' ? 'Микрофон' : 'Камера';
+          const reason = error instanceof Error ? error.name : '';
+          failures.push(device + ' — ' + (reason === 'NotAllowedError'
+            ? 'нет доступа. Проверьте разрешения системы и повторите запрос.'
+            : reason === 'NotFoundError' ? 'устройство не найдено.'
+            : reason === 'NotReadableError' ? 'устройство занято или недоступно.'
+            : String(error)));
+        }
       }
+      await this.refresh();
+      this.permissionMessage = failures.join(' ') || 'Доступ к камере и микрофону разрешён.';
+    } catch (error) {
+      this.permissionMessage = 'Не удалось сбросить разрешения. ' + String(error);
+    } finally {
+      this.requesting = false;
     }
-    await this.refresh();
   }
 
   /**

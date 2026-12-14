@@ -15,7 +15,9 @@ use super::ids::{AuthorId, ChannelId, EventId, Id, SpaceId};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum EventKind {
     /// Создание пространства («сервера»).
-    SpaceCreate { name: String },
+    SpaceCreate {
+        name: String,
+    },
     /// Создание канала. Идентификатор канала — это идентификатор этого события.
     ChannelCreate {
         name: String,
@@ -36,9 +38,14 @@ pub enum EventKind {
         attachments: Vec<Attachment>,
     },
     /// Правка ранее отправленного сообщения.
-    Edit { target: EventId, body: String },
+    Edit {
+        target: EventId,
+        body: String,
+    },
     /// Удаление сообщения (надгробие — само событие остаётся в логе).
-    Delete { target: EventId },
+    Delete {
+        target: EventId,
+    },
     /// Реакция на сообщение. `remove = true` снимает ранее поставленную.
     Reaction {
         target: EventId,
@@ -64,16 +71,23 @@ pub enum EventKind {
         sticker: bool,
     },
     /// Убрать свой эмодзи из набора пространства.
-    EmojiRemove { name: String },
+    EmojiRemove {
+        name: String,
+    },
     /// Удалить канал вместе со всем, что в нём написано. Только администратор.
-    ChannelDelete { channel: ChannelId },
+    ChannelDelete {
+        channel: ChannelId,
+    },
 
     // ── управление пространством (протокол 4) ───────────────────────────────
     // Новые виды — строго в конец: номер варианта едет в каждом событии, и
     // вставка в середину переписала бы смысл всей уже подписанной истории.
     /// Основание пространства с доказуемым владельцем: идентификатор
     /// пространства равен `governance::founded_id(автор, nonce)`.
-    Founded { name: String, nonce: [u8; 32] },
+    Founded {
+        name: String,
+        nonce: [u8; 32],
+    },
     /// Владелец назначает администратора или снимает его.
     ///
     /// `cut` — номер последнего события участника, которое видел владелец.
@@ -88,7 +102,10 @@ pub enum EventKind {
     /// Исключить участника. Администратор — любого, кроме владельца и других
     /// администраторов; владелец — любого. События исключённого с номером
     /// больше `cut` силы не имеют.
-    MemberRemove { member: AuthorId, cut: u64 },
+    MemberRemove {
+        member: AuthorId,
+        cut: u64,
+    },
     /// Новый ключ пространства, разложенный по оставшимся участникам.
     ///
     /// Смены ключа выстраиваются в цепочку: каждая ссылается на предыдущую
@@ -111,9 +128,15 @@ pub enum EventKind {
         uses: u32,
     },
     /// Погасить приглашение. Автор приглашения или администратор.
-    InviteRevoke { invite: EventId },
+    InviteRevoke {
+        invite: EventId,
+    },
     /// Кто-то вошёл по приглашению — записывает впустивший участник.
-    InviteUse { invite: EventId, member: AuthorId },
+    InviteUse {
+        invite: EventId,
+        member: AuthorId,
+    },
+    DeviceLink(super::account::DeviceCert),
 }
 
 /// Описание прикреплённого файла.

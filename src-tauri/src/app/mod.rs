@@ -2,6 +2,7 @@
 //! и предоставляет операции, которыми пользуется UI.
 
 mod governance;
+mod linking;
 
 pub use governance::{GovernanceView, InviteOptions, InviteView, PrivacyView};
 
@@ -72,6 +73,7 @@ pub struct AccountInfo {
     /// Это устройство.
     pub device: Id,
     pub devices: Vec<DeviceRow>,
+    pub primary: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -159,7 +161,16 @@ impl App {
         // прежних пользователей их единственное устройство становится первым
         // устройством аккаунта, и ничего из привычного не меняется.
         let account = Account::load_or_create(&store)?;
-        let cert = account.own_cert(&store, identity.id(), device_label())?;
+        let cert = if let Some(raw) = store.get_setting("account.linked")? {
+            let cert: crate::domain::account::DeviceCert = postcard::from_bytes(&raw)?;
+            anyhow::ensure!(
+                cert.device == identity.id() && crate::identity::verify_cert(&cert),
+                "Неверное удостоверение устройства"
+            );
+            cert
+        } else {
+            account.own_cert(&store, identity.id(), device_label())?
+        };
         store.remember_device(&cert)?;
 
         let spaces = store.spaces()?;
@@ -251,6 +262,9 @@ impl App {
             return Err(anyhow!("это ваша собственная ссылка"));
         }
 
+        if let Some(existing) = self.existing_direct(hello.id)? {
+            return Ok(existing);
+        }
         let shared = crate::identity::shared_secret(self.ctx.identity.dh(), hello.dh);
         let mut space = crate::domain::direct_space(self.me(), hello.id, shared);
         space.name = hello.nick.clone();
@@ -290,6 +304,9 @@ impl App {
             .peer_dh(peer)?
             .ok_or_else(|| anyhow!("у собеседника ещё нет ключа для личной переписки"))?;
 
+        if let Some(existing) = self.existing_direct(peer)? {
+            return Ok(existing);
+        }
         let shared = crate::identity::shared_secret(self.ctx.identity.dh(), peer_dh);
         let mut space = crate::domain::direct_space(self.me(), peer, shared);
         space.name = self.store.peer_nick(peer)?.unwrap_or_else(|| peer.short());
@@ -376,7 +393,7 @@ impl App {
     pub fn report_info(&self) -> ReportInfo {
         ReportInfo {
             configured: crate::report::configured(),
-            number: crate::report::format::user_number(self.account.id()),
+            number: crate::report::format::user_number(self.account_id()),
             kinds: crate::report::format::KINDS.to_vec(),
         }
     }
@@ -389,7 +406,7 @@ impl App {
     ) -> Result<String> {
         let context = crate::report::Context {
             nick: self.nick(),
-            account: self.account.id(),
+            account: self.account_id(),
             device: self.me(),
             network: self.network_line(),
             log: draft.with_log.then(crate::logs::snapshot),
@@ -521,7 +538,7 @@ impl App {
             };
             let context = crate::report::Context {
                 nick: app.nick(),
-                account: app.account.id(),
+                account: app.account_id(),
                 device: app.me(),
                 network: app.network_line(),
                 log: Some(crate::logs::snapshot()),
@@ -536,11 +553,12 @@ impl App {
     /// Аккаунт и его устройства — для экрана «мои устройства».
     pub fn account_info(&self) -> Result<AccountInfo> {
         Ok(AccountInfo {
-            account: self.account.id(),
+            primary: self.account_id() == self.account.id(),
+            account: self.account_id(),
             device: self.me(),
             devices: self
                 .store
-                .devices_of(self.account.id())?
+                .devices_of(self.account_id())?
                 .into_iter()
                 .map(|cert| DeviceRow {
                     device: cert.device,
@@ -637,7 +655,7 @@ impl App {
     /// Адрес вложения для интерфейса. Схема на Windows и на остальных системах
     /// выглядит по-разному, поэтому собираем её здесь, а не в интерфейсе.
     pub fn attachment_url(&self, hash: Id) -> String {
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "android")) {
             format!("http://bredfile.localhost/{hash}")
         } else {
             format!("bredfile://localhost/{hash}")
@@ -1107,6 +1125,17 @@ impl App {
     }
 
     /// Положить вложение в системный буфер — как Ctrl+C на файле в проводнике.
+    #[cfg(mobile)]
+    pub async fn copy_attachment(&self, _space: SpaceId, _hash: Id, _name: &str) -> Result<()> {
+        Err(anyhow!("На телефоне используйте сохранение файла"))
+    }
+
+    #[cfg(mobile)]
+    pub async fn paste_attachments(&self) -> Result<Vec<Attachment>> {
+        Ok(Vec::new())
+    }
+
+    #[cfg(desktop)]
     pub async fn copy_attachment(&self, space: SpaceId, hash: Id, name: &str) -> Result<()> {
         let stored = std::path::PathBuf::from(self.download(space, hash).await?);
         let copy = crate::files::named_copy(&stored, &hash.short(), name)?;
@@ -1115,6 +1144,7 @@ impl App {
     }
 
     /// Прикрепить то, что лежит в системном буфере: файлы или картинку.
+    #[cfg(desktop)]
     pub async fn paste_attachments(&self) -> Result<Vec<Attachment>> {
         let pasted = tokio::task::spawn_blocking(crate::clip::read).await??;
         match pasted {
@@ -1214,6 +1244,15 @@ impl App {
                     .unwrap_or(crate::store::Role::Member),
             });
         }
+        // Модератору нужны все ключи устройств для управления доступом.
+        if self.store.role(space, self.me())? == crate::store::Role::Member {
+            rows.sort_by_key(|row| (row.id != self.me(), !row.online));
+            let mut accounts = std::collections::HashSet::new();
+            rows.retain(|row| match self.store.account_of(row.id) {
+                Ok(Some(account)) => accounts.insert(account),
+                _ => true,
+            });
+        }
         rows.sort_by(|a, b| b.online.cmp(&a.online).then(a.nick.cmp(&b.nick)));
         Ok(rows)
     }
@@ -1260,6 +1299,7 @@ impl App {
     }
 
     async fn announce_profile(&self, space: SpaceId) -> Result<()> {
+        self.publish_device(space).await?;
         let nick = self.nick();
         self.commit_and_publish(
             space,

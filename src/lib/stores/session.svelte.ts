@@ -29,7 +29,8 @@ import { call } from './call.svelte';
 import { forgetPreviews, previewUrl, shouldAutoFetch } from '../previews';
 import { forgetPrefetched, prefetchAll } from '../prefetch';
 import { chime } from '../chime';
-import { validEmojiName } from '../format';
+import { mobile } from '../platform';
+import { stickerFile, validEmojiName } from '../format';
 import { news } from './news.svelte';
 import { expiresText, governance, usesText } from './governance.svelte';
 import { report } from './report.svelte';
@@ -57,6 +58,7 @@ function pastedName(file: File): string {
 }
 
 export class Session {
+  reading = true;
   me = $state<Id>('');
   nick = $state('');
   endpoint = $state('');
@@ -77,11 +79,34 @@ export class Session {
   /** Кто сейчас печатает в открытом канале. */
   typing = $state<string[]>([]);
   /** Последняя строка для статус-бара: ошибки и подтверждения. */
-  status = $state('');
+  #status = $state('');
+  #statusTimer?: ReturnType<typeof setTimeout>;
+
+  get status(): string { return this.#status; }
+  set status(text: string) {
+    clearTimeout(this.#statusTimer);
+    this.#status = text;
+    if (text) this.#statusTimer = setTimeout(() => { this.#status = ''; }, 5000);
+  }
   /** Сообщение, на которое отвечаем. */
   replyTo = $state<MessageRow | null>(null);
   /** Файлы, прикреплённые к черновику и ещё не отправленные. */
-  pending = $state<Attachment[]>([]);
+  #attachments = $state<Record<string, Attachment[]>>({});
+  get #target() { return [this.spaceId, this.channelId, this.threadRoot].join('/'); }
+  get pending(): Attachment[] { return this.#attachments[this.#target] ?? []; }
+  set pending(files: Attachment[]) { this.#attachments[this.#target] = files; }
+
+  async markVisibleRead(channel: string): Promise<void> {
+    if (!this.reading || channel !== this.channelId) return;
+    try {
+      await api.markRead(channel);
+      if (channel !== this.channelId) return;
+      await this.#loadChannels();
+      this.spaces = await api.listSpaces();
+    } catch (error) {
+      this.status = errorText(error);
+    }
+  }
   /** Кто в каком голосовом канале: [участник, канал]. */
   voice = $state<Array<[Id, Id]>>([]);
   /** Свои эмодзи и стикеры текущего пространства. */
@@ -106,7 +131,8 @@ export class Session {
   /** Локальные системные строки: результаты команд прямо в ленте. */
   notes = $state<Array<{ id: number; channel: Id | null; text: string; ts: number }>>([]);
   #noteSeq = 0;
-  #canNotify = false;
+  #canNotify = $state(false);
+  get notificationsEnabled() { return this.#canNotify; }
   #typingSeen = new Map<Id, { nick: string; at: number }>();
   #refreshTimer: number | null = null;
   #typingTimer: number | null = null;
@@ -129,9 +155,9 @@ export class Session {
   }
 
   /** Быстрый доступ к своим эмодзи по имени — для разбора `:имя:`. */
-  get emojiMap(): Record<string, EmojiRow> {
-    return Object.fromEntries(this.emojis.map((e) => [e.name, e]));
-  }
+  readonly emojiMap = $derived<Record<string, EmojiRow>>(
+    Object.fromEntries(this.emojis.map(e => [e.name, e])),
+  );
 
   /** Открыть личную переписку с участником. */
   async openDirect(peer: Id): Promise<void> {
@@ -184,7 +210,16 @@ export class Session {
   async #loadEmojis(): Promise<void> {
     if (!this.spaceId) return;
     const space = this.spaceId;
-    this.emojis = await api.listEmojis(space).catch(() => []);
+    const emojis = await api.listEmojis(space).catch(() => null);
+    if (!emojis || this.spaceId !== space) return;
+    this.emojis = emojis;
+    const valid = Object.fromEntries(emojis.map(e => [e.name, e.hash]));
+    for (const [name, hash] of this.#glyphHash) {
+      if (valid[name] !== hash) {
+        this.#glyphHash.delete(name);
+        delete this.glyphs[name];
+      }
+    }
     // Картинки эмодзи нужны сразу: без них в тексте будут голые `:имена:`.
     // Но ждать их здесь нельзя — список уже готов, и рисовать можно прямо
     // сейчас. Раньше этот цикл ждал каждый файл по очереди и повторялся на
@@ -198,7 +233,7 @@ export class Session {
     for (const emoji of this.emojis) {
       if (this.glyphs[emoji.name] && this.#glyphHash.get(emoji.name) === emoji.hash) continue;
       void previewUrl(emoji.hash, space).then((url) => {
-        if (!url || this.spaceId !== space) return;
+        if (!url || this.spaceId !== space || this.emojiMap[emoji.name]?.hash !== emoji.hash) return;
         this.#glyphHash.set(emoji.name, emoji.hash);
         this.glyphs = { ...this.glyphs, [emoji.name]: url };
       });
@@ -212,7 +247,12 @@ export class Session {
    * ещё отправить. Черновик и прикреплённые файлы стикер не трогает.
    */
   async sendSticker(name: string): Promise<void> {
-    if (!this.spaceId || !this.channelId) return;
+    if (!this.spaceId || !this.channelId || news.open) return;
+    const sticker = this.emojiMap[name];
+    if (!sticker?.sticker) {
+      this.status = 'Стикер больше недоступен';
+      return;
+    }
     try {
       await api.sendMessage(
         this.spaceId,
@@ -220,7 +260,7 @@ export class Session {
         `:${name}:`,
         this.replyTo?.id ?? null,
         this.threadRoot,
-        [],
+        [stickerFile(name, sticker.hash)],
       );
       this.replyTo = null;
     } catch (error) {
@@ -280,15 +320,18 @@ export class Session {
     return order.map((category) => ({ category, items: map.get(category)! }));
   }
 
-  /** Разрешение на уведомления спрашиваем один раз при старте. */
-  async #setupNotifications(): Promise<void> {
+  /** На телефоне системный диалог открываем только по действию в настройках. */
+  async setupNotifications(request: boolean): Promise<void> {
     try {
       this.#canNotify = await isPermissionGranted();
-      if (!this.#canNotify) {
+      if (request && !this.#canNotify) {
         this.#canNotify = (await requestPermission()) === 'granted';
       }
     } catch {
       this.#canNotify = false;
+    }
+    if (request && mobile && !this.#canNotify) {
+      this.status = 'Уведомления выключены. Их можно разрешить в настройках телефона.';
     }
   }
 
@@ -349,16 +392,22 @@ export class Session {
   /** Подставить команду в поле ввода — по клику на подсказку. */
   suggest = $state('');
 
+  ownDevices = $state<Id[]>([]);
+
   async init(): Promise<void> {
     try {
       const boot = await api.bootstrap();
       this.me = boot.me;
+      this.ownDevices = [boot.me];
+      void api.accountInfo().then(info => {
+        this.ownDevices = info.devices.map(item => item.device);
+      }).catch(() => {});
       this.nick = boot.nick;
       this.endpoint = boot.endpoint;
       this.spaces = boot.spaces;
 
       await onNotice((notice) => this.#onNotice(notice));
-      void this.#setupNotifications();
+      void this.setupNotifications(!mobile);
       void this.#pollNet();
 
       if (boot.spaces.length > 0) {
@@ -375,6 +424,7 @@ export class Session {
     this.channelId = null;
     this.messages = [];
     // У другого пространства другой набор: одноимённый эмодзи там — другая картинка.
+    this.emojis = [];
     this.glyphs = {};
     this.#glyphHash.clear();
     await this.#loadChannels();
@@ -393,7 +443,7 @@ export class Session {
     this.replyTo = null;
     this.closeThread();
     await this.#loadMessages();
-    await api.markRead(channel).catch(() => undefined);
+    if (this.reading) await api.markRead(channel).catch(() => undefined);
     await this.#loadChannels();
   }
 
@@ -420,6 +470,8 @@ export class Session {
       return;
     }
     if (!text && this.pending.length === 0) return;
+    const target = this.#target;
+    const sent = this.pending;
 
     try {
       await api.sendMessage(
@@ -432,8 +484,9 @@ export class Session {
         this.threadRoot,
         this.pending,
       );
+      this.#attachments[target] = (this.#attachments[target] ?? []).filter(file => !sent.includes(file));
+      if (this.#target !== target) return;
       this.replyTo = null;
-      this.pending = [];
       this.status = '';
     } catch (error) {
       this.status = errorText(error);
@@ -468,13 +521,22 @@ export class Session {
 
   /** Выбрать файлы и подготовить их к отправке. */
   async attach(): Promise<void> {
+    const target = this.#target;
     if (!this.spaceId) {
       this.status = 'сначала выберите пространство';
       return;
     }
     try {
+      if (mobile) {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = true;
+        input.onchange = () => { if (target === this.#target && input.files) void this.attachFiles(Array.from(input.files)); };
+        input.click();
+        return;
+      }
       const picked = await openFileDialog({ multiple: true, title: 'Что отправить' });
-      if (!picked) return;
+      if (!picked || target !== this.#target) return;
       await this.attachPaths(Array.isArray(picked) ? picked : [picked]);
     } catch (error) {
       this.status = errorText(error);
@@ -506,7 +568,9 @@ export class Session {
   async pasteNative(): Promise<boolean> {
     if (!this.spaceId) return false;
     try {
+      const target = this.#target;
       const pasted = await api.pasteAttachments();
+      if (target !== this.#target) return true;
       if (pasted.length === 0) return false;
       await this.#attachEach(pasted, async (attachment) => attachment);
       return true;
@@ -535,6 +599,7 @@ export class Session {
     }
     // По одному и с запоминанием удачных: один битый файл в пачке не должен
     // отменять остальные.
+    const target = this.#target;
     const prepared: Attachment[] = [];
     let failure = '';
     for (const item of items) {
@@ -546,9 +611,11 @@ export class Session {
     }
     if (prepared.length > 0) {
       // Тот же файл дважды — это одно вложение: адресация по содержимому.
-      const known = new Set(this.pending.map((a) => a.hash));
+      const pending = this.#attachments[target] ?? [];
+      const known = new Set(pending.map((a) => a.hash));
       const fresh = prepared.filter((a) => !known.has(a.hash) && known.add(a.hash));
-      this.pending = [...this.pending, ...fresh];
+      this.#attachments[target] = [...pending, ...fresh];
+      if (this.#target !== target) return;
       this.#note(`прикреплено: ${prepared.map((a) => a.name).join(', ')}`);
     }
     if (failure) this.status = `не удалось прикрепить: ${failure}`;
@@ -832,7 +899,7 @@ export class Session {
           // «/позвать всех» из комнаты — звонок друзьям; просто «/позвать» —
           // по-прежнему ссылка-приглашение в пространство.
           if (/^(всех|all)$/i.test(argument) && call.active) {
-            this.#note(await call.ring());
+            this.status = await call.ring();
           } else {
             await this.invite();
           }
@@ -1030,7 +1097,7 @@ export class Session {
       await this.#loadEmojis();
       // Читателем считаем только того, кто действительно смотрит на окно:
       // иначе непрочитанное обнуляется, пока приложение висит в фоне.
-      if (this.channelId && document.hasFocus()) {
+      if (this.reading && this.channelId && document.hasFocus()) {
         await api.markRead(this.channelId).catch(() => undefined);
         await this.#loadChannels();
       }
@@ -1063,12 +1130,16 @@ export class Session {
 
   async #loadChannels(): Promise<void> {
     if (!this.spaceId) return;
-    this.channels = await api.listChannels(this.spaceId);
+    const space = this.spaceId;
+    const channels = await api.listChannels(space);
+    if (this.spaceId === space) this.channels = channels;
   }
 
   async #loadMessages(): Promise<void> {
     if (!this.channelId) return;
-    const page = await api.listMessages(this.channelId);
+    const channel = this.channelId;
+    const page = await api.listMessages(channel);
+    if (channel !== this.channelId) return;
     this.messages = page;
     // Полная страница означает, что выше почти наверняка есть ещё.
     this.hasOlder = page.length >= PAGE;

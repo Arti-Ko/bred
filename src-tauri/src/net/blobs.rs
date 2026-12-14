@@ -452,6 +452,9 @@ fn guess_mime(path: &Path) -> String {
         "json" => "application/json",
         "zip" => "application/zip",
         "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "weba" => "audio/webm",
+        "m4a" => "audio/mp4",
         "mp3" => "audio/mpeg",
         _ => "application/octet-stream",
     }
@@ -505,6 +508,8 @@ mod tests {
 
     #[test]
     fn mime_is_guessed_from_extension() {
+        assert_eq!(guess_mime(Path::new("voice.weba")), "audio/webm");
+        assert_eq!(guess_mime(Path::new("voice.m4a")), "audio/mp4");
         assert_eq!(guess_mime(Path::new("скрин.png")), "image/png");
         assert_eq!(guess_mime(Path::new("архив.zip")), "application/zip");
         assert_eq!(

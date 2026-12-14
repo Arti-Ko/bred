@@ -158,7 +158,11 @@ const HANDLERS: Record<string, (args: Args) => unknown> = {
   }),
   net_status: () => ({ endpoint: 'f6658d724d2988…', online: true, spaces: 2 }),
   list_spaces: () => SPACES,
-  list_channels: () => CHANNELS,
+  list_channels: () => CHANNELS.map((channel, index) => ({
+    ...channel,
+    preview: [MESSAGES[4].body, 'Ссылка на сборку в закрепе', 'Смотрите, что нашёл', 'Тикер теперь засыпает при потере фокуса', 'Проверю на Windows', ''][index],
+    last_ts: base + 700_000 - index * 120_000,
+  })),
   list_messages: (args) => (args.before ? [] : MESSAGES),
   // Ветка у третьего сообщения: снимки должны показывать её с содержимым,
   // а не пустой колонкой.

@@ -3,6 +3,34 @@
 
 use std::sync::Arc;
 
+fn binary_payload(
+    body: &tauri::ipc::InvokeBody,
+    limit: usize,
+) -> Answer<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    use tauri::ipc::InvokeBody;
+    match body {
+        InvokeBody::Raw(bytes) if bytes.len() <= limit => Ok(Cow::Borrowed(bytes)),
+        InvokeBody::Raw(_) => Err("слишком много данных".into()),
+        InvokeBody::Json(value) => {
+            let encoded = value
+                .get("base64")
+                .and_then(|v| v.as_str())
+                .ok_or("нет двоичных данных")?;
+            if encoded.len() > limit.div_ceil(3) * 4 {
+                return Err("слишком много данных".into());
+            }
+            let bytes = data_encoding::BASE64
+                .decode(encoded.as_bytes())
+                .map_err(|_| "некорректные двоичные данные")?;
+            if bytes.len() > limit {
+                return Err("слишком много данных".into());
+            }
+            Ok(Cow::Owned(bytes))
+        }
+    }
+}
+
 use serde::Serialize;
 use tauri::State;
 
@@ -43,8 +71,15 @@ pub struct NetStatus {
 
 /// Заперто ли приложение код-паролем. Интерфейс спрашивает это первым.
 #[tauri::command]
-pub fn lock_state() -> bool {
-    crate::locked()
+pub fn lock_state(handle: tauri::AppHandle) -> Option<bool> {
+    use tauri::Manager;
+    if crate::locked() {
+        Some(true)
+    } else if handle.try_state::<Arc<App>>().is_some() || crate::startup_error().is_some() {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 #[tauri::command]
@@ -351,12 +386,7 @@ pub async fn attach_bytes(
     app: State<'_, Arc<App>>,
     request: tauri::ipc::Request<'_>,
 ) -> Answer<Attachment> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("ожидались сырые байты файла".to_string());
-    };
-    if bytes.len() as u64 > crate::net::blobs::MAX_BLOB {
-        return Err("файл слишком большой".to_string());
-    }
+    let bytes = binary_payload(request.body(), crate::net::blobs::MAX_BLOB as usize)?;
     let name = request
         .headers()
         .get("x-bred-name")
@@ -530,6 +560,36 @@ pub async fn news_refresh(app: State<'_, Arc<App>>) -> Answer<crate::news::Feed>
 
 /// Аккаунт и его устройства.
 #[tauri::command]
+pub async fn offer_link(app: State<'_, Arc<App>>) -> Answer<String> {
+    app.offer_link().await.map_err(fail)
+}
+#[tauri::command]
+pub fn pending_link(app: State<'_, Arc<App>>) -> Option<Id> {
+    app.net.links.pending()
+}
+#[tauri::command]
+pub fn cancel_link(app: State<'_, Arc<App>>) {
+    app.net.links.cancel();
+}
+#[tauri::command]
+pub fn link_code(app: State<'_, Arc<App>>, ticket: String) -> Answer<String> {
+    if ticket.len() > 16384 {
+        return Err("Ссылка слишком длинная".into());
+    }
+    Ok(crate::domain::account::LinkTicket::decode(&ticket)
+        .map_err(fail)?
+        .code(app.me()))
+}
+#[tauri::command]
+pub async fn approve_link(app: State<'_, Arc<App>>, device: Id, code: String) -> Answer<()> {
+    app.approve_link(device, &code).await.map_err(fail)
+}
+#[tauri::command]
+pub async fn accept_link(app: State<'_, Arc<App>>, ticket: String) -> Answer<()> {
+    app.accept_link(&ticket).await.map_err(fail)
+}
+
+#[tauri::command]
 pub fn account_info(app: State<'_, Arc<App>>) -> Answer<crate::app::AccountInfo> {
     app.account_info().map_err(fail)
 }
@@ -637,10 +697,8 @@ pub fn voice_stream(
 /// отрисовкой окна.
 #[tauri::command]
 pub async fn send_pcm(app: State<'_, Arc<App>>, request: tauri::ipc::Request<'_>) -> Answer<()> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("ожидались сырые байты звука".to_string());
-    };
-    if let Err(err) = app.send_pcm(bytes) {
+    let bytes = binary_payload(request.body(), 256 * 1024)?;
+    if let Err(err) = app.send_pcm(&bytes) {
         tracing::debug!(%err, "блок звука не ушёл");
     }
     Ok(())
@@ -733,12 +791,10 @@ pub fn voice_map(app: State<'_, Arc<App>>, space: SpaceId) -> Answer<Vec<(Id, Id
 /// шли не в главном потоке, где рисуется окно.
 #[tauri::command]
 pub async fn send_media(app: State<'_, Arc<App>>, request: tauri::ipc::Request<'_>) -> Answer<()> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("ожидались сырые байты кадра".to_string());
-    };
+    let bytes = binary_payload(request.body(), 8 * 1024 * 1024 + 64)?;
     // Прямо здесь, без задачи: отправка синхронная и быстрая, а задача на
     // каждый кадр — это под сотню задач в секунду с копией кадра в каждой.
-    if let Err(err) = app.send_media(bytes) {
+    if let Err(err) = app.send_media(&bytes) {
         tracing::debug!(%err, "кадр не ушёл");
     }
     Ok(())
@@ -813,9 +869,113 @@ pub async fn typing(app: State<'_, Arc<App>>, space: SpaceId, channel: Id) -> An
     app.typing(space, channel).await.map_err(fail)
 }
 
+#[tauri::command]
+pub fn open_camera_privacy() -> Answer<()> {
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").ok_or("Не найден каталог Windows")?;
+        std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe"))
+            .arg("ms-settings:privacy-webcam")
+            .status()
+            .map_err(fail)?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Доступно только на Windows".into())
+}
+
+#[tauri::command]
+pub async fn reset_media_permissions(
+    window: tauri::WebviewWindow,
+    camera_only: Option<bool>,
+) -> Answer<()> {
+    #[cfg(not(windows))]
+    {
+        let _ = (window, camera_only);
+        Err("Сброс доступен только на Windows".into())
+    }
+    #[cfg(windows)]
+    {
+        use webview2_com::{
+            Microsoft::Web::WebView2::Win32::*, SetPermissionStateCompletedHandler,
+        };
+        use windows_core_wv::{Interface, HSTRING};
+
+        if window.label() != "main" {
+            return Err("Откройте настройки основного окна".into());
+        }
+        let origin = window.url().map_err(fail)?.origin().ascii_serialization();
+        for kind in [
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        ] {
+            if camera_only.unwrap_or(false) && kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                continue;
+            }
+            let origin = HSTRING::from(origin.as_str());
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            window
+                .with_webview(move |webview| {
+                    // COM вызывается на UI-потоке. Завершения ждём вне него.
+                    let profile = unsafe {
+                        webview
+                            .controller()
+                            .CoreWebView2()
+                            .and_then(|view| view.cast::<ICoreWebView2_13>())
+                            .and_then(|view| view.Profile())
+                            .and_then(|profile| profile.cast::<ICoreWebView2Profile4>())
+                    };
+                    let profile = match profile {
+                        Ok(profile) => profile,
+                        Err(error) => {
+                            let _ = tx.send(Err(error.to_string()));
+                            return;
+                        }
+                    };
+                    let handler =
+                        SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+                            let _ = tx.send(result.map_err(|error| error.to_string()));
+                            Ok(())
+                        }));
+                    // При синхронном отказе COM освобождает обработчик и закрывает канал.
+                    unsafe {
+                        if let Err(error) = profile.SetPermissionState(
+                            kind,
+                            &origin,
+                            COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                            &handler,
+                        ) {
+                            tracing::warn!(%error, "WebView2: сброс разрешения не выполнен");
+                        }
+                    }
+                })
+                .map_err(fail)?;
+            tokio::time::timeout(std::time::Duration::from_secs(10), rx)
+                .await
+                .map_err(|_| "WebView2 не ответил")?
+                .map_err(|_| "WebView2 не принял запрос сброса")??;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod paste_tests {
-    use super::pasted_name;
+    use super::{binary_payload, pasted_name};
+
+    #[test]
+    fn android_and_raw_payloads_preserve_bytes_and_enforce_limits() {
+        use tauri::ipc::InvokeBody;
+        let raw = vec![0, 1, 128, 255];
+        let json = InvokeBody::Json(serde_json::json!({"base64": "AAGA/w=="}));
+        for body in [json, InvokeBody::Raw(raw.clone())] {
+            assert_eq!(binary_payload(&body, 4).unwrap().as_ref(), raw);
+            assert!(binary_payload(&body, 3).is_err());
+        }
+        for value in [serde_json::json!({"base64":"bad!"}), serde_json::json!({})] {
+            assert!(binary_payload(&InvokeBody::Json(value), 8).is_err());
+        }
+    }
 
     #[test]
     fn pasted_name_keeps_only_a_harmless_file_name() {

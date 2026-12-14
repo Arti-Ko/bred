@@ -1,14 +1,23 @@
 <script lang="ts">
+  import RoundRecorder from "../components/RoundRecorder.svelte";
   // Поле ввода: скрепка, эмодзи, текст, отправка.
   //
   // Команды никуда не делись — строка, начинающаяся со слэша, уходит тем же
   // путём. Но знать их больше не нужно: всё, что они делали, есть кнопками.
 
+  import { prefs } from '../stores/prefs.svelte';
   import EmojiPicker from '../components/EmojiPicker.svelte';
   import Icon from './Icon.svelte';
   import { session } from '../stores/session.svelte';
 
-  let draft = $state('');
+  import { untrack } from 'svelte';
+  const {phone = false, drafts}: {phone?:boolean; drafts?:Map<string,string>} = $props();
+  const draftKey = untrack(() => session.threadRoot || session.channelId || '');
+  let draft = $state(untrack(() => drafts?.get(draftKey) ?? ''));
+  $effect(() => {
+    if (draft) drafts?.set(draftKey,draft);
+    else drafts?.delete(draftKey);
+  });
   let input: HTMLTextAreaElement | undefined = $state();
   let picker = $state(false);
   /** История отправленного: ↑ и ↓ листают её, как в шелле. */
@@ -42,7 +51,7 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !phone) {
       event.preventDefault();
       submit();
       return;
@@ -77,7 +86,7 @@
 </script>
 
 <div class="composer-wrap">
-  {#if session.threadRoot}
+  {#if session.threadRoot && !phone}
     <div class="strip">
       <span class="label">Ветка</span>
       <span class="quote">ответ уйдёт в ветку, а не в общий канал</span>
@@ -109,10 +118,22 @@
     </div>
   {/if}
 
+  {#if phone && !prefs.adequate}
+    <div class="quick-commands">
+      {#each ['файл','голос','эмодзи','позвать','канал','звонок'] as command}
+        <button onclick={()=>{
+          if(command==='файл') void session.attach();
+          else if(command==='эмодзи') picker=!picker;
+          else { draft='/'+command+' '+draft.replace(/^\/\S+\s*/, ''); input?.focus(); }
+        }}>/{command}</button>
+      {/each}
+    </div>
+  {/if}
   <div class="composer">
     <button class="icon-btn" onclick={() => session.attach()} title="Прикрепить файл" aria-label="Прикрепить файл">
-      <Icon name="clip" />
+      <Icon name={phone?"plus":"clip"} />
     </button>
+    {#if !phone}<RoundRecorder />{/if}
     <div class="anchor">
       <button class="icon-btn" onclick={() => (picker = !picker)} title="Эмодзи и стикеры" aria-label="Эмодзи">
         <Icon name="smile" />
@@ -142,11 +163,14 @@
       placeholder={session.threadRoot
         ? 'Ответить в ветке…'
         : channel
-          ? `Написать в #${channel.name}…`
+          ? phone ? (prefs.adequate ? "Сообщение" : "текст или /команда") : `Написать в #${channel.name}…`
           : 'Выберите канал слева или создайте свой'}
       aria-label="Сообщение"
     ></textarea>
 
+    {#if phone && !draft.trim() && !session.pending.length}
+      <RoundRecorder />
+    {:else}
     <button
       class="send"
       onclick={submit}
@@ -154,10 +178,14 @@
       aria-label="Отправить"
       title="Отправить · Enter"
     >
-      <Icon name="send" size={16} />
+      <Icon name="send" size={phone ? 23 : 16} />
     </button>
+    {/if}
   </div>
 
+  {#if phone && !prefs.adequate}
+    <div class="term-input"><strong>— ВВОД —</strong><span>{session.nick}@{session.space?.name}</span><b>{session.members.filter(m=>m.online).length} online</b></div>
+  {/if}
   {#if session.typing.length > 0}
     <div class="typing">
       {session.typing.join(', ')} печата{session.typing.length > 1 ? 'ют' : 'ет'}…
@@ -269,5 +297,10 @@
     padding: 5px 4px 0;
     color: var(--fg-dimmer);
     font-size: var(--text-sm);
+  }
+  @media (max-width: 560px) {
+    .composer { gap: 2px; padding-inline: 4px; }
+    textarea { min-width: 0; font-size: 16px; }
+    .composer :global(button.round-record), .composer > button { min-height: 44px; }
   }
 </style>

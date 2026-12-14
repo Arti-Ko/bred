@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CameraRecovery from "../components/CameraRecovery.svelte";
+  import LinkedDevices from "../components/LinkedDevices.svelte";
   import { session } from '../stores/session.svelte';
   import { prefs } from '../stores/prefs.svelte';
   import { updates } from '../stores/updates.svelte';
@@ -76,6 +78,7 @@
       </span>
     </div>
 
+        <LinkedDevices />
     <div class="group">профиль</div>
     <div class="row">
       <span class="k">имя</span>
@@ -121,13 +124,16 @@
         {/if}
       </div>
     {/each}
-    {#if devices.unnamed}
-      <div class="row">
-        <span class="k"></span>
-        <button class="act" onclick={() => devices.reveal()}>показать названия</button>
-        <span class="hint">названия устройств видны после разрешения на микрофон и камеру</span>
-      </div>
+    <button class="act" disabled={devices.requesting} onclick={() => devices.reveal()}>
+      Проверить камеру и микрофон
+    </button>
+    {#if devices.canReset}
+      <CameraRecovery />
+      <button class="act" disabled={devices.requesting} onclick={() => devices.reveal(true)}>
+        Сбросить разрешения и запросить заново
+      </button>
     {/if}
+    <p role="status">{devices.permissionMessage || 'При проверке микрофон и камера включатся на мгновение.'}</p>
     {#if devices.error}
       <div class="row"><span class="k">устройства</span><span class="v">{devices.error}</span></div>
     {/if}

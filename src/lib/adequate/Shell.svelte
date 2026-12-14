@@ -6,6 +6,7 @@
   // эмодзи и вложения. Новое здесь то, ради чего режим и затевался: шапка,
   // колонки, поле ввода и диалоги вместо команд.
 
+  import Phone from './Phone.svelte';
   import CallPanel from '../components/CallPanel.svelte';
   import Feed from '../components/Feed.svelte';
   import Avatar from './Avatar.svelte';
@@ -25,12 +26,13 @@
 
   interface Props {
     /** Открыты ли настройки. Состояние живёт в приложении: его же дёргает ^, */
+    phone: boolean;
     settingsOpen: boolean;
     onsettings: () => void;
     onclosesettings: () => void;
     onarcade: () => void;
   }
-  const { settingsOpen, onsettings, onclosesettings, onarcade }: Props = $props();
+  const { phone, settingsOpen, onsettings, onclosesettings, onarcade }: Props = $props();
 
   let dialog = $state<Kind | null>(null);
   let query = $state('');
@@ -53,7 +55,10 @@
   const empty = $derived(session.spaces.length === 0);
 </script>
 
-<div class="shell">
+<div class="shell" class:handset={phone}>
+  {#if phone}
+    <Phone open={kind => dialog = kind} settings={onsettings} arcade={onarcade} modal={!!dialog || settingsOpen} />
+  {:else}
   <TopBar
     {query}
     onquery={(value) => (query = value)}
@@ -126,6 +131,7 @@
     </div>
   {/if}
 
+  {/if}
   {#if dialog}
     <Dialogs kind={dialog} onclose={() => (dialog = null)} />
   {/if}
@@ -148,9 +154,10 @@
 
 <style>
   .shell {
-    height: 100vh;
+    height: 100%;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .body {
@@ -279,17 +286,20 @@
     }
   }
   @media (max-width: 860px) {
+    .where, .faces { display: none; }
+    .feed-head { padding: 6px 10px; }
     .body {
       grid-template-columns: minmax(0, 1fr);
     }
-    .body :global(.side) {
+    .body :global(aside.side) {
       display: none;
     }
     .narrow-only {
       display: inline-grid;
     }
     /* Каналы — выдвижной панелью слева. */
-    .body.nav-open :global(.side) {
+    .body.nav-open :global(aside.side) {
+      padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
       display: flex;
       position: fixed;
       inset: 0 auto 0 0;

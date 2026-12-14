@@ -1,0 +1,183 @@
+/* Телефон. Ограничиваем стили мобильным каркасом, в том числе в узком окне. */
+:root .shell.handset {
+  position:relative;
+  --sans: ui-sans-serif,-apple-system,'SF Pro Text','Segoe UI',system-ui,sans-serif;
+  --radius:12px;
+  --radius-sm:8px;
+  --lift:rgb(255 255 255 / 6%);
+  --lift-2:rgb(255 255 255 / 11%);
+  --edge:rgb(255 255 255 / 30%);
+  --text: 16px;
+  --text-sm: 14px;
+  display: flex;
+  flex-direction: column;
+  font: var(--text)/1.4 var(--sans);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-tap-highlight-color: transparent;
+}
+.handset button { touch-action: manipulation; }
+.handset button:active { opacity:.72; }
+.handset button:focus-visible { outline:2px solid var(--inv-bg);outline-offset:-2px; }
+.handset .phone { display:flex; flex:1; min-height:0; flex-direction:column; }
+.phone .mast { padding: 14px 16px 0 20px; }
+.phone .mast-line,.phone .workspace,.phone .conversation,.phone .topic,.phone .entry,.phone .find,.phone .identity,
+.phone .workspace button,.phone .grouped button,.phone .phone-sheet button { display:flex;align-items:center;gap:10px; }
+.phone .mast-line { gap:3px; }
+.phone h1 { flex:1;margin:0;font-size:24px;font-weight:650;letter-spacing:-.6px; }
+.phone .tap { width:48px;height:48px;display:grid;place-items:center;flex:none;color:var(--fg-dim); }
+.phone .tap.add { color:var(--inv-fg);background:var(--inv-bg);border-radius:var(--radius-sm);border:5px solid var(--bg); }
+.phone .workspace { justify-content:space-between;margin:5px 0 8px; }
+.phone .workspace button { height:48px;font-size:14px;min-width:0;gap:7px; }
+.phone .workspace button+button { flex:none;color:var(--fg-dim);font-size:13px; }
+.phone .space-dot { display:grid;place-items:center;width:26px;height:26px;border-radius:9px;color:var(--fg-hi);background:var(--lift-2);font-weight:700;flex:none; }
+.phone .directory { flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px 20px; }
+.phone .category { font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-dim);margin:18px 8px 5px;font-weight:650; }
+.phone .entry { width:100%; min-height:68px; padding:9px 8px; gap:14px;text-align:left;border-radius:var(--radius); }
+.phone .entry:active { background:var(--bg-raised); }
+.phone .entry+.entry { position:relative }
+.phone .entry+.entry::before { content:'';position:absolute;left:67px;right:9px;top:0;height:1px;background:var(--line);opacity:.65 }
+.phone .hash-icon { width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:var(--radius);background:var(--bg-raised);color:var(--fg-dim);font-size:17px }
+.phone .entry.unread .hash-icon { background:var(--lift-2);color:var(--fg-hi); }
+.phone .hash-icon.live {color:var(--fg-hi);background:var(--lift-2)}
+.phone .summary,.phone .topic span:last-child,.phone .trailing { display:flex;flex-direction:column;gap:3px;min-width:0; }
+.phone .summary,.phone .topic { flex:1;min-width:0; }
+.phone .summary b,.phone .topic b,.phone .workspace b,.phone .summary small,.phone .topic small { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.phone .summary b,.phone .topic b { font-size:16px; font-weight:620;letter-spacing:-.25px; }
+.phone .summary small,.phone .topic small,.phone .identity span:not(.av),.phone .empty-note { color:var(--fg-dim);font-size:14px; }
+.phone .trailing { align-items:flex-end; color:var(--fg-dim); font-size:12px; }
+.phone .badge,.phone-tabs i { background:var(--inv-bg);color:var(--inv-fg);font-weight:700;font-size:12px;padding:2px 6px;min-width:22px;border-radius:var(--radius);text-align:center; }
+.phone .phone-tabs { flex:none;display:grid; grid-template-columns:repeat(4,1fr);padding:6px 6px 7px;border-top:1px solid var(--line);background:var(--bg-raised); }
+.phone-tabs button {display:grid;place-items:center;gap:3px;min-height:55px;color:var(--fg-dim);font-size:12px;font-weight:550; }
+.phone-tabs button>span {position:relative;display:grid;place-items:center;width:54px;height:30px;border-radius:22px; }
+.phone-tabs button[aria-current] { color:var(--inv-bg); }
+.phone-tabs button[aria-current]>span { background:var(--lift-2); }
+.phone-tabs i {position:absolute;right:0;top:-2px;min-width:17px;font-size:10px;font-style:normal;padding:1px 5px; }
+.phone .find { margin:6px 16px;padding:0 12px;background:var(--bg-raised);border-radius:var(--radius);color:var(--fg-dim); }
+.phone .find input { flex:1;min-width:0;height:48px;font:inherit;color:var(--fg); }
+.phone .find button {width:40px;height:48px; }
+.phone .identity { flex-direction:column;padding:23px 10px; }
+.phone .identity strong { font-size:22px; }
+.phone .identity span { text-align:center; }
+.phone .grouped,.phone .links { background:var(--bg-raised);border-radius:20px;margin:6px 4px 16px;padding:8px 14px; }
+.phone .grouped button,.phone .phone-sheet button {min-height:52px;width:100%;gap:15px;font-size:16px;text-align:left;overflow-wrap:anywhere; }
+.phone .grouped button+button {border-top:1px solid var(--line); }
+.phone .grouped svg,.phone .phone-sheet .chosen { color:var(--inv-bg); }
+.phone .links { padding:18px; }
+.phone .first { display:grid;justify-items:center;gap:10px;text-align:center;padding:50px 12px 0; }
+.phone .first .hash-icon {width:70px;height:70px;border-radius:25px;color:var(--inv-bg); }
+.phone .first h2 {margin:12px 0 0;font-size:25px; }
+.phone .first p,.phone .empty-note {text-align:center;line-height:1.5;color:var(--fg-dim);margin:8px auto 20px; }
+.phone .empty-note { margin-top:60px; }
+.phone .first button,.phone .primary-action { display:block;min-height:48px;padding:12px 18px;font-size:16px;margin:auto;border-radius:var(--radius); }
+.phone .primary-action {background:var(--inv-bg);color:var(--inv-fg);font-weight:650; }
+.phone .shade { position:fixed;inset:0;background:rgb(0 0 0 / 65%);z-index:81; }
+.phone .phone-sheet { position:fixed;z-index:82;bottom:0;left:0;right:0;background:var(--bg-raised);padding:8px 22px calc(18px + env(safe-area-inset-bottom));border-radius:24px 24px 0 0;max-height:80dvh;overflow:auto; }
+.phone .handle {width:40px;height:4px;background:var(--edge);border-radius:4px;margin:3px auto 16px; }
+.phone .phone-sheet h2 {margin:12px 0;font-size:21px; }
+.phone .phone-sheet .badge {margin-left:auto; }
+.phone .conversation { flex:none; min-height:62px;padding:5px 6px;gap:4px;background:var(--bg-raised);border-bottom:1px solid var(--line); }
+.phone .topic { text-align:left;min-height:48px; }
+.phone .topic .hash-icon { width:38px;height:38px;border-radius:var(--radius);color:var(--inv-bg);background:var(--lift-2); }
+.phone .topic small {font-size:12px; }
+.phone .pane,.phone .people,.phone .thread-pane { flex:1;min-height:0;width:100%; }
+.phone .log { overscroll-behavior:contain; }
+.phone .thread-pane > .head {display:none}
+.phone .log .line.with-face {margin:2px 6px;padding:8px 6px}
+.phone .log .line.with-face .msg {min-width:0;overflow-wrap:anywhere}
+.phone .log .line .head {flex-wrap:wrap;gap:7px;margin-bottom:3px}
+.phone .msg time, .phone .msg .quote, .phone .composer textarea::placeholder {
+  color:var(--fg-dim);
+  opacity:1;
+}
+.phone .log .line .text {font-size:15px;line-height:1.45}
+.phone .log .line .thread,.phone .log .line .rx {min-height:36px;font-size:13px}
+.phone .log .line .tools {display:none; }
+.phone .log .line[aria-selected=true] .tools { display:flex;position:static;flex-wrap:wrap;width:100%;gap:3px;background:none;border:0;box-shadow:none;padding:0; }
+.phone .log .line .tools .rx {padding:8px;min-height:42px}
+.phone .log .file {gap:5px;max-width:100%; }
+.phone .log .file .glyph,.phone .log .file button:nth-of-type(2) {display:none; }
+.phone .log .file .name { flex-basis:60%; }
+.phone .log .file button {padding:6px 8px; }
+.phone .composer-wrap { flex:none;padding:8px 10px 10px;background:var(--bg); }
+.phone .composer-wrap .composer { align-items:center;border:1px solid var(--line);background:var(--bg-raised);border-radius:var(--radius);gap:0;padding:2px; }
+.phone .composer-wrap .composer textarea {font:16px/1.35 var(--sans);padding:9px 2px;order:1; }
+.phone .composer-wrap .anchor {order:2}
+.phone .composer-wrap .composer .icon-btn,.phone .composer-wrap .composer .round-record,.phone .composer-wrap .composer .send {width:46px;height:46px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--fg-dim); }
+.phone .composer-wrap .icon-btn svg {width:22px;height:22px}
+.phone .composer-wrap .composer .round-record,.phone .composer-wrap .composer .send {order:3;background:var(--inv-bg);color:var(--inv-fg); }
+.phone .composer-wrap .composer .round-record svg {width:24px;height:24px}
+.phone .composer-wrap .strip {overflow:auto}
+.phone .composer-wrap .strip .chip {flex:none}
+.phone .picker { position:fixed;inset:auto 0 0;z-index:88;width:100%;max-width:none;padding-bottom:env(safe-area-inset-bottom);border-radius:22px 22px 0 0; }
+.phone .picker .tabs button {min-height:46px}
+.phone .call-dock {flex-wrap:wrap;max-width:100%;gap:4px}
+.handset .dialog.wide {inset:0;width:100%;height:100dvh;border:0;border-radius:0;transform:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:var(--bg)}
+.handset .dialog:not(.wide) {inset:auto 0 0;transform:none;width:100%;max-height:90dvh;border-radius:24px 24px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+.handset .dialog .btn,.handset .dialog .icon-btn,.handset .dialog .tab {min-height:44px}
+.handset .dialog input { font-size:16px; }
+.handset .dialog .page { padding-bottom:40px; }
+.handset .toast {bottom:calc(86px + env(safe-area-inset-bottom));width:fit-content;max-width:92vw;white-space:normal; }
+
+.phone .return-call{display:flex;align-items:center;justify-content:center;gap:12px;min-height:44px;background:var(--inv-bg);color:var(--inv-fg)}
+.phone .conversation{background:var(--bg);min-height:68px}
+.phone .topic .hash-icon{width:18px;background:none;color:var(--fg-dim)}
+.phone .log .line.with-face{padding-block:10px}
+.phone .log .line.with-face>.av{width:36px;height:36px;border-radius:50%}
+.phone .log .line.with-face{grid-template-columns:36px minmax(0,1fr)}
+.phone .composer-wrap .composer{background:none;border:0;box-shadow:none;padding:0;gap:7px}
+.phone .composer-wrap .composer>.icon-btn,.phone .composer-wrap .composer .send,.phone .composer-wrap .composer .round-record{border-radius:50%;flex:none}
+.phone .composer-wrap .composer>.icon-btn{background:var(--bg-raised);color:var(--fg)}
+.phone:not(.terminal) .composer textarea{background:#191919;border-radius:23px;padding:12px 46px 12px 15px;min-height:46px}
+.phone:not(.terminal) .composer .anchor{margin-left:-52px}
+.phone.terminal{font:13px/1.5 var(--mono);--text:13px;--text-sm:12px;--radius:0px;--radius-sm:0px}
+.phone.terminal button,.phone.terminal input{font-family:inherit}
+.phone.terminal .term-brand,.phone .term-input,.phone .quick-commands{display:flex;align-items:center;gap:12px;flex:none}
+.term-brand{padding:7px 14px;border-bottom:1px solid var(--line)}
+.term-brand strong{letter-spacing:2px}
+.term-brand b,.term-input{background:var(--inv-bg);color:var(--inv-fg)}
+.term-brand b,.term-input span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px}
+.term-brand span,.term-input b{margin-left:auto;white-space:nowrap;font-size:11px}
+.phone.terminal .conversation{min-height:48px;padding:0 6px}
+.phone.terminal .topic small{display:none}
+.phone.terminal .topic b{font-size:13px;text-transform:uppercase}
+.phone.terminal .log .line .text{font:13px/1.5 var(--mono)}
+.phone.terminal .log .line .msg{padding:8px 12px}
+.phone.terminal .log .line .rx,.phone.terminal .phone-sheet,.phone.terminal .badge,.phone.terminal .grouped,.phone.terminal .phone-tabs button>span{border-radius:0}
+.phone.terminal .composer-wrap{padding:0}
+.phone.terminal .composer-wrap .composer{padding:4px;gap:2px}
+.phone.terminal .composer textarea{font:13px/1.4 var(--mono)}
+.phone.terminal .composer-wrap .composer button:not(.picker button){background:transparent;color:var(--fg)}
+.phone .quick-commands{overflow:auto;gap:7px;scrollbar-width:none;border-block:1px solid var(--line);padding:4px 10px}
+.quick-commands button{white-space:nowrap;flex:none;font-size:12px;min-height:36px;padding:0 10px;border:1px solid var(--line)}
+.term-input{font-size:11px;padding-right:10px}
+.term-input strong{flex:none;padding:7px 12px;background:var(--bg);color:var(--fg)}
+
+.phone .sharing-stop{min-height:44px;background:var(--inv-bg);color:var(--inv-fg);font-weight:600;flex:none}
+@media(max-width:360px){.phone.terminal .composer-wrap .composer .anchor{display:none}.phone.terminal .composer-wrap .composer .anchor:has(.picker){display:block;position:absolute}}
+
+.phone .first { width:min(100%,360px);margin:auto;padding:clamp(22px,12dvh,108px) 16px 24px;gap:10px }
+.phone .first p {max-width:29ch;margin:0 auto 18px;text-wrap:balance}
+.phone .first button {display:flex;justify-content:center;align-items:center;gap:10px;width:100%;min-height:52px}
+.phone .first .by-link {background:var(--bg-raised);border:1px solid var(--line)}
+.phone .first button:last-child {color:var(--fg-dim);font-size:14px}
+.phone .welcome {position:relative;width:115px;height:84px}
+.phone .welcome span {position:absolute;display:grid;place-items:center;inset:0 auto auto 1px;width:70px;height:70px;border-radius:22px;background:var(--bg-raised);border:1px solid var(--line);transform:rotate(-12deg)}
+.phone .welcome span+span {inset:auto 0 0 auto;width:60px;height:60px;border-radius:20px;transform:rotate(10deg);background:var(--inv-bg);color:var(--inv-fg);border:3px solid var(--bg)}
+.phone:not(.terminal) .tap.add {border-radius:50%}
+.phone:not(.terminal) .first button {border-radius:17px}
+.phone:not(.terminal) .mast h1 {font-size:28px;letter-spacing:-.8px}
+.phone:not(.terminal) .entry {gap:13px;min-height:76px}
+.phone:not(.terminal) .hash-icon {border-radius:16px}
+.phone:not(.terminal) .composer textarea {background:var(--bg-raised);min-width:0}
+.phone .composer-wrap .composer .movie {background:transparent;color:var(--fg-dim);width:42px}
+.phone .composer-wrap .composer:has(.movie) {gap:3px}
+.phone:not(.terminal) .composer:has(.movie) .anchor {margin-left:-49px}
+.phone.terminal .welcome span {border-radius:0;transform:none}
+.phone.terminal .composer-wrap .composer button.round-record {border-radius:0}
+@media(max-width:359px) {
+  .phone .composer-wrap {padding-inline:5px}
+  .phone .composer-wrap .composer:has(.movie) .icon-btn {width:40px}
+  .phone:not(.terminal) .composer:has(.movie) .anchor {margin-left:-43px}
+  .phone:not(.terminal) .composer:has(.movie) textarea {padding-inline:10px 40px}
+}

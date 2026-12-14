@@ -5,6 +5,18 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
+// Android WebView передаёт команды Tauri через JSON. Массив чисел
+// занимает слишком много памяти для видео. На остальных платформах
+// сохраняем прямую передачу байтов.
+export function binaryPayload(bytes: Uint8Array) {
+  if (!/Android/i.test(navigator.userAgent)) return bytes;
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 24576) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 24576)));
+  }
+  return { base64: btoa(chunks.join('')) };
+}
+
 export type Id = string;
 
 export interface SpaceRow {
@@ -26,6 +38,8 @@ export interface ChannelRow {
   space: Id;
   name: string;
   category: string;
+  preview?: string | null;
+  last_ts?: number | null;
   voice: boolean;
   unread: number;
 }
@@ -239,7 +253,7 @@ export interface LinkReport {
 
 export const api = {
   bootstrap: () => invoke<Bootstrap>('bootstrap'),
-  lockState: () => invoke<boolean>('lock_state'),
+  lockState: () => invoke<boolean | null>('lock_state'),
   unlock: (passcode: string) => invoke<void>('unlock', { passcode }),
   wipeLocked: () => invoke<void>('wipe_locked'),
   setPasscode: (passcode: string, current: string | null = null) =>
@@ -299,7 +313,7 @@ export const api = {
 
   attachFile: (path: string) => invoke<Attachment>('attach_file', { path }),
   attachBytes: (name: string, bytes: Uint8Array) =>
-    invoke<Attachment>('attach_bytes', bytes, { headers: { 'x-bred-name': encodeURIComponent(name) } }),
+    invoke<Attachment>('attach_bytes', binaryPayload(bytes), { headers: { 'x-bred-name': encodeURIComponent(name) } }),
   setAvatar: (path: string) => invoke<Attachment>('set_avatar', { path }),
   copyAttachment: (space: Id, hash: Id, name: string) =>
     invoke<void>('copy_attachment', { space, hash, name }),
@@ -412,6 +426,7 @@ export interface NewsFeed {
 
 /** Аккаунт: несколько устройств одного человека. См. domain/account.rs в ядре. */
 export interface AccountInfo {
+  primary: boolean;
   account: Id;
   /** Это устройство. */
   device: Id;

@@ -5,7 +5,7 @@
 //
 // Запуск: pnpm test:format
 
-import { loneSticker, tokenize, validEmojiName } from '../src/lib/format';
+import { voiceNote, roundVideo, loneSticker, messageSticker, stickerFile, tokenize, validEmojiName } from '../src/lib/format';
 import { parse } from '../src/lib/markdown';
 
 let failed = 0;
@@ -13,6 +13,20 @@ function ok(name: string, condition: boolean, extra = ''): void {
   if (!condition) failed++;
   console.log(`${condition ? '  ok  ' : 'ПРОВАЛ '} ${name}${extra ? ` — ${extra}` : ''}`);
 }
+
+const sent = { body: ':котик:', deleted: false, attachments: [stickerFile('котик', 'old')] };
+const changed = { котик: { sticker: true, hash: 'new' } };
+ok('стикер до синхронизации набора', messageSticker(sent, {})?.hash === 'old');
+ok('замена картинки не меняет историю', messageSticker(sent, changed)?.hash === 'old');
+ok('старое сообщение без хеша', messageSticker({ ...sent, attachments: [] }, changed)?.hash === 'new');
+ok('удалённый стикер скрыт', !messageSticker({ ...sent, deleted: true }, changed));
+ok('обычное вложение не скрыто', !messageSticker({ ...sent, attachments: [{ ...sent.attachments[0], name: 'cat.png' }] }, {})?.attached);
+
+const video = { ...sent, body: '', attachments: [{ name: 'bred-round-123.mp4', hash: 'clip', mime: 'video/mp4' }] };
+ok('кружок распознан', roundVideo(video) === 'clip');
+ok('удалённый кружок скрыт', !roundVideo({ ...video, deleted: true }));
+ok('видео с подписью не прячет текст', !roundVideo({ ...video, body: 'текст' }));
+ok('обычное видео остаётся файлом', !roundVideo({ ...video, attachments: [{ ...video.attachments[0], name: 'test.mp4' }] }));
 
 const known = {
   котик: { sticker: true },
@@ -52,6 +66,15 @@ console.log('описание выпуска');
   ok('список', blocks[2].kind === 'li' && blocks[3].number === 2);
   ok('цитата и черта', blocks[4].kind === 'quote' && blocks[5].kind === 'rule');
   ok('разметка из сети остаётся текстом', blocks[6].inline[0].text === '<b>не тег</b>');
+}
+
+for (const [ext,mime] of [['weba','audio/webm'],['m4a','audio/mp4']]) {
+  const file = {name:'bred-voice-123.'+ext,mime,hash:'voice'};
+  const msg = {...video,attachments:[file]};
+  ok('голосовое '+ext,voiceNote(msg)==='voice' && !roundVideo(msg));
+  ok('удалено',!voiceNote({...msg,deleted:true}));
+  ok('с подписью',!voiceNote({...msg,body:'текст'}));
+  ok('подмена формата',!voiceNote({...msg,attachments:[{...file,mime:'video/mp4'}]}));
 }
 
 if (failed > 0) throw new Error(`провалов: ${failed}`);

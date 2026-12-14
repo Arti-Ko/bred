@@ -105,7 +105,10 @@ impl Store {
     /// Погашено оно или нет, решает самый поздний отзыв: удостоверение,
     /// выданное после него, живое — устройство привязали заново.
     pub fn remember_device(&self, cert: &crate::domain::account::DeviceCert) -> Result<()> {
-        let conn = self.conn.lock();
+        Self::remember_cert(&self.conn.lock(), cert)
+    }
+
+    fn remember_cert(conn: &Connection, cert: &crate::domain::account::DeviceCert) -> Result<()> {
         conn.execute(
             "INSERT INTO devices(account, device, name, issued, cert) VALUES(?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(account, device) DO UPDATE SET
@@ -119,7 +122,7 @@ impl Store {
                 postcard::to_stdvec(cert)?
             ],
         )?;
-        Self::settle_revocation(&conn, cert.account, cert.device)
+        Self::settle_revocation(conn, cert.account, cert.device)
     }
 
     /// Запомнить отзыв. Удостоверение, выданное позже отзыва, им не гасится.
@@ -181,6 +184,60 @@ impl Store {
     }
 
     // ── пространства ────────────────────────────────────────────────────────
+
+    /// Привязка только на чистой установке. Профиль и ключи фиксируются вместе.
+    pub fn import_link(&self, bundle: &crate::domain::account::LinkBundle) -> Result<()> {
+        let me = *self.me.lock();
+        anyhow::ensure!(
+            bundle.cert.device == me
+                && bundle.owner.device != me
+                && bundle.owner.account == bundle.cert.account
+                && crate::identity::verify_cert(&bundle.cert)
+                && crate::identity::verify_cert(&bundle.owner),
+            "Неверное удостоверение"
+        );
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM spaces) OR EXISTS(SELECT 1 FROM settings WHERE k='account.linked') OR EXISTS(SELECT 1 FROM devices WHERE device != ?1)",params![&me.0[..]],|r|r.get(0))?;
+        anyhow::ensure!(
+            !used,
+            "Привязка доступна только на новом устройстве без чатов"
+        );
+        tx.execute("DELETE FROM devices WHERE device=?1", params![&me.0[..]])?;
+        for cert in [&bundle.owner, &bundle.cert] {
+            Self::remember_cert(&tx, cert)?;
+        }
+        tx.execute(
+            "INSERT INTO settings(k,v) VALUES('account.linked',?1)",
+            params![postcard::to_stdvec(&bundle.cert)?],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings(k,v) VALUES('identity.nick',?1)",
+            params![bundle.nick.as_bytes()],
+        )?;
+        tx.execute("DELETE FROM settings WHERE k='identity.avatar'", [])?;
+        if let Some(avatar) = bundle.avatar {
+            tx.execute(
+                "INSERT INTO settings(k,v) VALUES('identity.avatar',?1)",
+                params![&avatar.0[..]],
+            )?;
+        }
+        for (space, epoch, event) in &bundle.spaces {
+            tx.execute(
+                "INSERT INTO spaces(id,name,key,direct,epoch,key_event) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    &space.id.0[..],
+                    space.name,
+                    &space.key[..],
+                    space.direct.map(|id| id.0.to_vec()),
+                    i64::try_from(*epoch)?,
+                    event.map(|id| id.0.to_vec())
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 
     pub fn save_space(&self, space: &Space) -> Result<()> {
         let conn = self.conn.lock();
@@ -499,7 +556,13 @@ impl Store {
                       WHERE m.channel = c.id AND m.author != ?2 AND m.deleted = 0
                         AND m.lamport > COALESCE(
                             (SELECT read_lamport FROM reads WHERE channel = c.id), 0))
-             FROM channels c WHERE c.space = ?1 ORDER BY c.voice, c.created_ts",
+                  , substr(last.body, 1, 120), last.ts
+             FROM channels c
+             LEFT JOIN messages last ON last.id = (
+                SELECT m.id FROM messages m WHERE m.channel=c.id AND m.deleted=0 AND m.thread IS NULL
+                ORDER BY m.lamport DESC, m.id DESC LIMIT 1
+             )
+             WHERE c.space = ?1 ORDER BY c.voice, c.created_ts",
         )?;
         let me = *self.me.lock();
         let rows = stmt
@@ -511,6 +574,8 @@ impl Store {
                     category: r.get(3)?,
                     voice: r.get::<_, i64>(4)? != 0,
                     unread: r.get(5)?,
+                    preview: r.get(6)?,
+                    last_ts: r.get(7)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1124,6 +1189,14 @@ fn materialize(tx: &rusqlite::Transaction<'_>, id: &Id, ev: &Event) -> Result<bo
         | EventKind::InviteCreate { .. }
         | EventKind::InviteRevoke { .. }
         | EventKind::InviteUse { .. } => return governance::materialize(tx, id, ev),
+        EventKind::DeviceLink(cert) => {
+            if cert.device == ev.author
+                && cert.name.len() <= 128
+                && crate::identity::verify_cert(cert)
+            {
+                Store::remember_cert(tx, cert)?;
+            }
+        }
         EventKind::Profile { nick, avatar, dh } => {
             tx.execute(
                 "INSERT INTO peers(id, space, nick, avatar, dh, last_seen)

@@ -93,8 +93,8 @@
 
   <span class="sp"></span>
 
-  <button class="btn primary" onclick={oninvite} disabled={!session.spaceId}>
-    <Icon name="plus" size={14} /> Пригласить
+  <button class="btn primary" onclick={oninvite} aria-label="Пригласить" disabled={!session.spaceId}>
+    <Icon name="plus" size={14} /> <span class="invite-label">Пригласить</span>
   </button>
   <button class="icon-btn bordered" onclick={onsettings} title="Настройки" aria-label="Настройки">
     <Icon name="gear" />
@@ -266,5 +266,14 @@
     .search {
       display: none;
     }
+  }
+  @media (max-width: 640px) {
+    .top { gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+    .switcher { min-width: 0; max-width: calc(100% - 150px); }
+    .pick { max-width: 100%; min-height: 40px; }
+    .link { display: none; }
+    .link.trouble { display: block; order: 2; width: 100%; font-size: 11px; }
+    .invite-label { display: none; }
+    .top > button { width: 40px; height: 40px; justify-content: center; padding: 0; }
   }
 </style>

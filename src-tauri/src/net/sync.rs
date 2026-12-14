@@ -22,7 +22,7 @@ use super::{
 };
 use crate::domain::{Id, SpaceId};
 
-pub const SYNC_ALPN: &[u8] = b"bred/sync/1";
+pub const SYNC_ALPN: &[u8] = b"bred/sync/5";
 
 /// Обработчик входящих запросов досинхронизации.
 #[derive(Clone)]

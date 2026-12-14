@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Sticker from './Sticker.svelte';
   import type { MessageRow } from '../ipc';
-  import { chunks, loneSticker, timecode, tokenize } from '../format';
+  import RoundVideo from "../components/RoundVideo.svelte";
+  import { voiceNote, roundVideo, chunks, messageSticker, timecode, tokenize } from '../format';
   import { session } from '../stores/session.svelte';
   import { governance } from '../stores/governance.svelte';
   import { AUTO_FETCH_LIMIT, isViewable, previewUrl } from '../previews';
@@ -79,7 +81,7 @@
         return 'ответов';
     }
   }
-  const sticker = $derived(loneSticker(message.body, emojiMap));
+  const sticker = $derived(messageSticker(message, emojiMap));
 
   /** Картинки своих эмодзи — общие на всё приложение, собирает их сессия. */
   const glyphs = $derived(session.glyphs);
@@ -91,6 +93,7 @@
   }
 
   $effect(() => {
+    if (sticker?.attached) return;
     for (const file of message.attachments) {
       // Не ждём флага «уже на диске»: previewUrl сам заберёт файл у того,
       // у кого он есть. Но и одной неудачей не ограничиваемся: спрашиваем
@@ -148,21 +151,19 @@
 
   {#if message.deleted}
     <div class="deleted">· сообщение удалено ·</div>
+  {:else if voiceNote(message)}
+            <RoundVideo audio hash={voiceNote(message)!} />
+          {:else if roundVideo(message)}
+    <RoundVideo hash={roundVideo(message)!} />
   {:else if sticker}
-    {#if glyphs[sticker]}
-      <img class="sticker" src={glyphs[sticker]} alt=":{sticker}:" />
-    {:else}
-      <!-- Картинка ещё едет от того, у кого она есть: место под стикер
-           держим сразу, иначе вместо него мелькали голые двоеточия. -->
-      <div class="sticker pending" title=":{sticker}:">:{sticker}:</div>
-    {/if}
+    <Sticker {...sticker} />
   {:else}
     {#each parts as part (part.text)}
       {#if part.code}
         <pre class="selectable">{part.text}</pre>
       {:else}
         <div class="text selectable">
-          {#each tokenize(part.text, emojiMap) as token (token.text + token.emoji)}
+          {#each tokenize(part.text, emojiMap) as token}
             {#if token.emoji && glyphs[token.emoji]}
               <img class="inline-emoji" src={glyphs[token.emoji]} alt={token.text} title={token.text} />
             {:else}{token.text}{/if}
@@ -172,7 +173,7 @@
     {/each}
   {/if}
 
-  {#each message.attachments as file (file.hash)}
+  {#each (sticker?.attached || voiceNote(message) || roundVideo(message) ? [] : message.attachments) as file (file.hash)}
     {#if previews[file.hash]}
       <figure
         class="shot"
@@ -290,7 +291,7 @@
         }}>ответить</button
       >
       <!-- Чужое удаляет модератор; сообщения владельца не трогает никто, кроме него -->
-      {#if !message.deleted && (mine || (governance.canModerate && message.author !== governance.info?.owner))}
+      {#if !message.deleted && (message.author === session.me || (governance.canModerate && message.author !== governance.info?.owner))}
         <button
           class="rx"
           onclick={(event) => {
@@ -391,34 +392,6 @@
     object-fit: contain;
   }
 
-  .sticker {
-    display: block;
-    margin: 6px 0 2px;
-    max-width: 11rem;
-    max-height: 11rem;
-    object-fit: contain;
-  }
-  .sticker.pending {
-    display: grid;
-    place-items: center;
-    width: 7rem;
-    height: 7rem;
-    border: 1px dashed var(--fg-faint);
-    color: var(--fg-faint);
-    font-size: var(--text-xs);
-    overflow: hidden;
-    animation: sticker-wait 1.4s ease-in-out infinite alternate;
-  }
-  @keyframes sticker-wait {
-    to {
-      opacity: 0.45;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .sticker.pending {
-      animation: none;
-    }
-  }
   .rx-glyph {
     width: 1.1em;
     height: 1.1em;
