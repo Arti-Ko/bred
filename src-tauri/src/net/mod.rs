@@ -214,6 +214,55 @@ pub struct Net {
     _router: Router,
 }
 
+/// При повторных обрывах одного ретранслятора даём остальным шанс.
+/// Меняем только список штатных серверов iroh, не включая прямые соединения.
+async fn watch_relay(endpoint: Endpoint) {
+    use iroh::Watcher;
+    use tokio::time::Instant;
+    let mut changes = endpoint.home_relay_status().stream();
+    let mut failures = HashMap::new();
+    let mut previous = HashMap::new();
+    loop {
+        let statuses = tokio::select! {
+            _ = endpoint.closed() => return,
+            Some(statuses) = changes.next() => statuses,
+            else => return,
+        };
+        // Снимок Connecting может сменить Disconnected до чтения watcher.
+        // Учитываем потерю установленной связи один раз, даже без last_error.
+        let mut failed = None;
+        for status in statuses {
+            let url = status.url().clone();
+            let connected = status.is_connected();
+            let was_connected = previous.insert(url.clone(), connected);
+            if !connected
+                && (was_connected == Some(true)
+                    || (was_connected.is_none() && status.last_error().is_some()))
+            {
+                failed = Some(url);
+            }
+        }
+        let Some(url) = failed else { continue };
+        let now = Instant::now();
+        let times: &mut Vec<Instant> = failures.entry(url.clone()).or_default();
+        times.retain(|at| now.duration_since(*at) < Duration::from_secs(30));
+        times.push(now);
+        if times.len() < 3 {
+            continue;
+        }
+        failures.clear();
+        if let Some(config) = endpoint.remove_relay(&url).await {
+            tracing::warn!(%url, "повторные обрывы, пробуем резервный ретранслятор");
+            // Не исключаем второй сервер, пока первый не вернулся в список.
+            tokio::select! {
+                _ = endpoint.closed() => return,
+                _ = tokio::time::sleep(Duration::from_secs(120)) => {}
+            }
+            endpoint.insert_relay(url, config).await;
+        }
+    }
+}
+
 impl Net {
     /// Поднимает узел: endpoint, gossip, приём досинхронизации, локальный маячок.
     pub async fn spawn(ctx: Arc<Ctx>) -> Result<Arc<Self>> {
@@ -338,6 +387,7 @@ impl Net {
 
         net.clone().sweep_presence();
         net.clone().watch_own_addr();
+        tokio::spawn(watch_relay(net.endpoint.clone()));
         // Маячок локалки — это тоже «я здесь»: в режиме скрытого IP он молчит.
         if !hide_ip {
             net.clone().serve_lan();

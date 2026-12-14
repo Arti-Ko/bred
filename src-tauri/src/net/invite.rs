@@ -32,11 +32,13 @@ use crate::domain::{
 
 pub const INVITE_ALPN: &[u8] = b"bred/invite/1";
 
-/// Сколько ждём каждого из участников, указанных в ссылке.
+/// Сколько ждём запрос уже подключённого гостя.
 const KNOCK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Сколько всего стучимся. Через ретранслятор первое соединение свежего узла
 /// поднимается секунды, и одна попытка на каждого — это отказ на ровном месте.
-const KNOCK_DEADLINE: Duration = Duration::from_secs(40);
+const KNOCK_DEADLINE: Duration = Duration::from_secs(75);
+/// Включает установку маршрута, QUIC-рукопожатие и получение ответа.
+const CONNECT_AND_KNOCK: Duration = Duration::from_secs(20);
 const KNOCK_PAUSE: Duration = Duration::from_secs(2);
 const UNKNOWN_INVITE: &str = "такого приглашения здесь не знают";
 /// Запрос гостя — два идентификатора; больше быть не может.
@@ -185,10 +187,12 @@ impl InviteProtocol {
                 Answer::Refused(reason)
             }
         };
+        // Следующий гость не должен ждать доставки предыдущего ответа.
+        drop(_one_guest_at_a_time);
         write_frame(&mut send, &postcard::to_stdvec(&answer)?).await?;
         send.flush().await?;
         send.shutdown().await?;
-        let _ = tokio::time::timeout(Duration::from_secs(2), connection.closed()).await;
+        let _ = tokio::time::timeout(CONNECT_AND_KNOCK, send.stopped()).await;
         Ok(())
     }
 
@@ -241,9 +245,12 @@ pub async fn knock(endpoint: &Endpoint, ticket: &Ticket) -> Result<Admission> {
     let mut refusal: Option<String> = None;
     while tokio::time::Instant::now() < deadline {
         for door in &doors {
-            match tokio::time::timeout(KNOCK_TIMEOUT, knock_one(endpoint, door.clone(), ticket))
-                .await
-            {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let until = deadline.min(now + CONNECT_AND_KNOCK);
+            match tokio::time::timeout_at(until, knock_one(endpoint, door.clone(), ticket)).await {
                 Ok(Ok(Answer::Admitted(admission))) if admission.space == ticket.space => {
                     return Ok(admission);
                 }
@@ -263,13 +270,11 @@ pub async fn knock(endpoint: &Endpoint, ticket: &Ticket) -> Result<Admission> {
         if refusal.is_some() {
             break;
         }
-        tokio::time::sleep(KNOCK_PAUSE).await;
+        tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + KNOCK_PAUSE)).await;
     }
     Err(match refusal {
         Some(reason) => anyhow!("{reason}"),
-        None => anyhow!(
-            "никого из участников сейчас нет в сети — попробуйте, когда пригласивший будет онлайн"
-        ),
+        None => anyhow!("не удалось связаться с участниками — проверьте сеть и повторите вход"),
     })
 }
 

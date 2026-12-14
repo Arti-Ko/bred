@@ -129,9 +129,8 @@ async fn missed_message_arrives_without_restart() {
         let sig = alice.ctx.identity.sign(&event.canonical_bytes());
         SignedEvent { event, sig }
     };
-    alice.store.apply(&lost).expect("событие легло в лог Алисы");
-    tokio::time::sleep(Duration::from_secs(3)).await;
-
+    // Проверяем исходное состояние до вставки. Сразу после неё уже может
+    // сработать очередная фоновая сверка — быстрая доставка тоже корректна.
     assert!(
         !boris
             .messages(channel, None)
@@ -140,6 +139,8 @@ async fn missed_message_arrives_without_restart() {
             .any(|m| m.body == "второе"),
         "подготовка: сообщение должно быть именно пропущено"
     );
+
+    alice.store.apply(&lost).expect("событие легло в лог Алисы");
 
     // Вот проверка. Никто больше ничего не пишет, никто не перезапускается,
     // новых соседей не появляется — пропущенное обязано доехать само.
