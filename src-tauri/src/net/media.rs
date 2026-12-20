@@ -557,6 +557,21 @@ struct Link {
     /// Когда от собеседника последний раз пришёл годный кадр, в миллисекундах
     /// от рождения `Media`. Атомик, а не замок: обновляется на каждом пакете.
     heard: AtomicU64,
+    // Время создания нужно для таймаута, но не подтверждает приём данных.
+    received: AtomicBool,
+}
+
+impl Link {
+    fn mark_received(&self, now_ms: u64) {
+        self.heard.store(now_ms, Ordering::Relaxed);
+        self.received.store(true, Ordering::Release);
+    }
+
+    fn confirmed(&self, now_ms: u64) -> bool {
+        self.received.load(Ordering::Acquire)
+            && Duration::from_millis(now_ms.saturating_sub(self.heard.load(Ordering::Relaxed)))
+                < SILENT_AFTER
+    }
 }
 
 /// Попытка дозвониться до участника комнаты.
@@ -771,7 +786,7 @@ impl Media {
         self.peers
             .read()
             .values()
-            .filter(|peer| self.alive(peer))
+            .filter(|peer| peer.state.confirmed(self.now_ms()))
             .map(|peer| peer.state.author)
             .collect()
     }
@@ -943,6 +958,7 @@ impl Media {
             cipher: media_key(&key, author),
             channel_tag: channel_tag(call.channel),
             heard: AtomicU64::new(self.now_ms()),
+            received: AtomicBool::new(false),
         });
 
         let id = self.links.fetch_add(1, Ordering::Relaxed);
@@ -1045,7 +1061,7 @@ impl Media {
         if head.channel_tag != link.channel_tag {
             return; // кадр из другой комнаты
         }
-        link.heard.store(self.now_ms(), Ordering::Relaxed);
+        link.mark_received(self.now_ms());
         if head.track == Track::Ping {
             // Своё дело он уже сделал — отметил, что собеседник на связи. Но
             // может ещё и нести просьбу о ключевом кадре.
@@ -1110,6 +1126,9 @@ impl Media {
             let mut ticker = tokio::time::interval(RECONCILE.min(PING_EVERY));
             loop {
                 ticker.tick().await;
+                if self.endpoint.is_closed() {
+                    return;
+                }
                 self.reconcile();
                 // Отметка живости — тем же тиком: отдельный таймер ради
                 // сорока пяти байт в секунду не нужен.
@@ -1242,6 +1261,9 @@ impl Media {
             let mut ticker = tokio::time::interval(GOVERNOR_TICK);
             loop {
                 ticker.tick().await;
+                if self.endpoint.is_closed() {
+                    return;
+                }
                 if self.call.read().is_none() {
                     continue;
                 }
@@ -1623,6 +1645,21 @@ impl ProtocolHandler for MediaProtocol {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_connection_needs_a_packet_before_counting_as_connected() {
+        let link = Link {
+            author: author(1),
+            cipher: cipher(),
+            channel_tag: [0; 4],
+            heard: AtomicU64::new(100),
+            received: AtomicBool::new(false),
+        };
+        assert!(!link.confirmed(101));
+        link.mark_received(200);
+        assert!(link.confirmed(201));
+        assert!(!link.confirmed(200 + SILENT_AFTER.as_millis() as u64));
+    }
 
     fn head(seq: u32, part: u16, parts: u16) -> Head {
         Head {

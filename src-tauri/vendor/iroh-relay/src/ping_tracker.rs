@@ -32,6 +32,11 @@ impl Default for PingTracker {
 }
 
 impl PingTracker {
+    /// Whether a ping is still waiting for its matching pong or deadline.
+    pub fn is_pending(&self) -> bool {
+        self.inner.is_some()
+    }
+
     /// Creates a new ping tracker with the given maximum ping timeout.
     pub fn new(max_timeout: Duration) -> Self {
         Self {

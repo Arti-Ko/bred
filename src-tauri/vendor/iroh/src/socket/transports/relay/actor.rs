@@ -69,7 +69,7 @@ const RELAY_INACTIVE_CLEANUP_TIME: Duration = Duration::from_secs(60);
 /// bred: было 15 с. Когда весь звонок идёт через ретранслятор, а ТСПУ замораживает
 /// соединение с ним, о заморозке узнавали только на следующем пинге — звук стоял
 /// 15–20 секунд. Пинг раз в 3 секунды (таймаут ответа — по RTT, не больше 5 с)
-/// замечает заморозку за 3–6 секунд; трафика это почти не добавляет.
+/// замечает заморозку за 3–8 секунд; трафика это почти не добавляет.
 const PING_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Number of datagrams which can be sent to the relay server in one batch.
@@ -565,7 +565,12 @@ impl ActiveRelayActor {
                     break Err(e!(RunError::PingTimeout));
                 }
                 _ = ping_interval.tick() => {
-                    let data = state.ping_tracker.new_ping();
+                    // bred: не заменяем ожидаемый pong и его срок следующим пингом.
+                    if state.ping_tracker.is_pending() {
+                        continue;
+                    }
+                    let timeout = state.ping_tracker.ping_timeout().max(Duration::from_secs(2));
+                    let data = state.ping_tracker.new_ping_with_timeout(timeout);
                     let fut = client_sink.send(ClientToRelayMsg::Ping(data));
                     self.run_sending(fut, &mut state, &mut client_stream).await?;
                 }
@@ -589,7 +594,12 @@ impl ActiveRelayActor {
                         ActiveRelayMessage::CheckConnection { local_ips } => {
                             match client_stream.local_addr() {
                                 Some(addr) if local_ips.contains(&addr.ip()) => {
-                                    let data = state.ping_tracker.new_ping();
+                                    // bred: не заменяем ожидаемый pong и его срок следующим пингом.
+                                    if state.ping_tracker.is_pending() {
+                                        continue;
+                                    }
+                                    let timeout = state.ping_tracker.ping_timeout().max(Duration::from_secs(2));
+                                    let data = state.ping_tracker.new_ping_with_timeout(timeout);
                                     let fut = client_sink.send(ClientToRelayMsg::Ping(data));
                                     self.run_sending(fut, &mut state, &mut client_stream).await?;
                                 }

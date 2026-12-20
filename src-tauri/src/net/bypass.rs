@@ -96,19 +96,20 @@ const GUARD_HOLD: Duration = Duration::from_secs(120);
 /// секунд (27.11.2026, друг на Windows). Тогда пускаем БРЕД через туннель. Если
 /// и там ретрансляторы молчат или туннель пропал — возвращаемся напрямую.
 ///
-/// Во время звонка не переключаемся: смена дороги пересоздаёт сокеты и рвёт
+/// Пока есть живая медиасвязь, не переключаемся: смена дороги пересоздаёт сокеты и рвёт
 /// прямой путь, а звонку прямой путь ретранслятор и не нужен. 28.11.2026 сторож
 /// увёл БРЕД в VPN посреди прямого звонка — 34 секунды тишины.
 pub fn guard(
     endpoint: iroh::Endpoint,
     direct: Interface,
-    in_call: impl Fn() -> bool + Send + 'static,
+    has_live_media: impl Fn() -> bool + Send + 'static,
 ) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(GUARD_TICK);
         let mut samples: std::collections::VecDeque<(std::time::Instant, u64)> =
             std::collections::VecDeque::new();
-        let mut switched = std::time::Instant::now();
+        // На старте ещё не переключались. Первое приглашение живёт меньше GUARD_HOLD.
+        let mut switched = None;
         let mut through_vpn = false;
         loop {
             ticker.tick().await;
@@ -124,10 +125,10 @@ pub fn guard(
                 samples.pop_front();
             }
             let frozen = recent_timeouts(&samples) >= GUARD_TIMEOUTS;
-            let held = now.duration_since(switched) >= GUARD_HOLD;
+            let held = route_ready(switched, now);
             let tunnel = tunnel_present();
 
-            if in_call() && !(through_vpn && !tunnel) {
+            if has_live_media() && !(through_vpn && !tunnel) {
                 // Заморозки за звонок не копим: после него судим по свежим.
                 samples.clear();
                 continue;
@@ -137,7 +138,7 @@ pub fn guard(
                 continue;
             }
             through_vpn = next;
-            switched = now;
+            switched = Some(now);
             samples.clear();
             if through_vpn {
                 bred_netbind::set(None);
@@ -165,6 +166,10 @@ fn recent_timeouts(samples: &std::collections::VecDeque<(std::time::Instant, u64
         (Some((_, first)), Some((_, last))) => last.saturating_sub(*first),
         _ => 0,
     }
+}
+
+fn route_ready(last_change: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last_change.is_none_or(|last| now.duration_since(last) >= GUARD_HOLD)
 }
 
 /// Куда идти дальше: `true` — через VPN.
@@ -257,6 +262,14 @@ async fn online_via(index: NonZeroU32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_invite_can_switch_before_deadline_without_flapping() {
+        let now = std::time::Instant::now();
+        assert!(decide(false, true, route_ready(None, now), true));
+        assert!(!route_ready(Some(now), now + GUARD_TICK));
+        assert!(route_ready(Some(now), now + GUARD_HOLD));
+    }
 
     #[test]
     fn goes_through_vpn_only_when_relays_freeze_and_tunnel_is_up() {

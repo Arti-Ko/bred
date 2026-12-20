@@ -39,6 +39,8 @@ const KNOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const KNOCK_DEADLINE: Duration = Duration::from_secs(75);
 /// Включает установку маршрута, QUIC-рукопожатие и получение ответа.
 const CONNECT_AND_KNOCK: Duration = Duration::from_secs(20);
+// Без установленной связи можно сразу пробовать следующий адрес.
+const DIAL_LIMIT: Duration = Duration::from_secs(10);
 const KNOCK_PAUSE: Duration = Duration::from_secs(2);
 const UNKNOWN_INVITE: &str = "такого приглашения здесь не знают";
 /// Запрос гостя — два идентификатора; больше быть не может.
@@ -244,6 +246,7 @@ pub async fn knock(endpoint: &Endpoint, ticket: &Ticket) -> Result<Admission> {
     let deadline = tokio::time::Instant::now() + KNOCK_DEADLINE;
     let mut refusal: Option<String> = None;
     while tokio::time::Instant::now() < deadline {
+        let mut unreachable = false;
         for door in &doors {
             let now = tokio::time::Instant::now();
             if now >= deadline {
@@ -263,11 +266,19 @@ pub async fn knock(endpoint: &Endpoint, ticket: &Ticket) -> Result<Admission> {
                     refusal.get_or_insert(reason);
                 }
                 Ok(Ok(Answer::Refused(reason))) => return Err(anyhow!("{reason}")),
-                Ok(Err(err)) => tracing::debug!(%err, "участник из ссылки не ответил"),
-                Err(_) => tracing::debug!("участник из ссылки не ответил вовремя"),
+                Ok(Err(err)) => {
+                    unreachable = true;
+                    tracing::debug!(%err, "участник из ссылки не ответил");
+                }
+                Err(_) => {
+                    unreachable = true;
+                    tracing::debug!("участник из ссылки не ответил вовремя");
+                }
             }
         }
-        if refusal.is_some() {
+        // Запасной участник ещё не видел приглашения, а создатель мог
+        // сменить маршрут. Дадим недоступным адресам ещё один шанс.
+        if refusal.is_some() && !unreachable {
             break;
         }
         tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + KNOCK_PAUSE)).await;
@@ -279,7 +290,11 @@ pub async fn knock(endpoint: &Endpoint, ticket: &Ticket) -> Result<Admission> {
 }
 
 async fn knock_one(endpoint: &Endpoint, addr: EndpointAddr, ticket: &Ticket) -> Result<Answer> {
-    let connection = endpoint.connect(addr, INVITE_ALPN).await?;
+    let peer = addr.id.fmt_short().to_string();
+    let connection = tokio::time::timeout(DIAL_LIMIT, endpoint.connect(addr, INVITE_ALPN))
+        .await
+        .map_err(|_| anyhow!("таймаут подключения к {peer}"))??;
+    tracing::debug!(%peer, "соединение для приглашения открыто");
     let (mut send, mut recv) = connection.open_bi().await?;
     let knock = Knock {
         invite: ticket.invite,
@@ -287,6 +302,7 @@ async fn knock_one(endpoint: &Endpoint, addr: EndpointAddr, ticket: &Ticket) -> 
     };
     write_frame(&mut send, &postcard::to_stdvec(&knock)?).await?;
     send.flush().await?;
+    tracing::debug!(%peer, "запрос на вход отправлен");
     let raw = read_frame(&mut recv).await?;
     let _ = send.shutdown().await;
     connection.close(0u32.into(), "готово".as_bytes());

@@ -39,7 +39,14 @@ use iroh_gossip::{
 };
 use n0_future::StreamExt;
 use parking_lot::RwLock;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use crate::domain::{now_ms, SignedEvent, Space, SpaceId};
 
@@ -211,7 +218,25 @@ pub struct Net {
     hide_ip: bool,
     /// Где мы прямо сейчас меняем ключ, известный исключённому.
     rotating: parking_lot::Mutex<std::collections::HashSet<SpaceId>>,
+    stopping: AtomicBool,
     _router: Router,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RelayPhase {
+    Dialing,
+    Online,
+    Failed,
+}
+
+impl RelayPhase {
+    fn failure_after(self, previous: Option<Self>) -> bool {
+        match self {
+            Self::Online => false,
+            Self::Dialing => previous == Some(Self::Online),
+            Self::Failed => previous != Some(Self::Failed),
+        }
+    }
 }
 
 /// При повторных обрывах одного ретранслятора даём остальным шанс.
@@ -233,12 +258,14 @@ async fn watch_relay(endpoint: Endpoint) {
         let mut failed = None;
         for status in statuses {
             let url = status.url().clone();
-            let connected = status.is_connected();
-            let was_connected = previous.insert(url.clone(), connected);
-            if !connected
-                && (was_connected == Some(true)
-                    || (was_connected.is_none() && status.last_error().is_some()))
-            {
+            let phase = if status.is_connected() {
+                RelayPhase::Online
+            } else if status.last_error().is_some() {
+                RelayPhase::Failed
+            } else {
+                RelayPhase::Dialing
+            };
+            if phase.failure_after(previous.insert(url.clone(), phase)) {
                 failed = Some(url);
             }
         }
@@ -253,10 +280,22 @@ async fn watch_relay(endpoint: Endpoint) {
         failures.clear();
         if let Some(config) = endpoint.remove_relay(&url).await {
             tracing::warn!(%url, "повторные обрывы, пробуем резервный ретранслятор");
-            // Не исключаем второй сервер, пока первый не вернулся в список.
-            tokio::select! {
-                _ = endpoint.closed() => return,
-                _ = tokio::time::sleep(Duration::from_secs(120)) => {}
+            // Держим адрес в резерве только пока замена действительно работает.
+            let until = Instant::now() + Duration::from_secs(120);
+            loop {
+                tokio::select! {
+                    _ = endpoint.closed() => return,
+                    _ = tokio::time::sleep_until(until) => break,
+                    _ = tokio::time::sleep(Duration::from_secs(8)) => {}
+                }
+                if !endpoint
+                    .home_relay_status()
+                    .get()
+                    .iter()
+                    .any(|s| s.is_connected() && s.url() != &url)
+                {
+                    break;
+                }
             }
             endpoint.insert_relay(url, config).await;
         }
@@ -327,7 +366,7 @@ impl Net {
         if let Some(interface) = direct {
             let media = media.clone();
             bypass::guard(endpoint.clone(), interface, move || {
-                media.active().is_some()
+                media.active().is_some() && !media.connected().is_empty()
             });
         }
         let links = link::Links::default();
@@ -373,6 +412,7 @@ impl Net {
             generation: parking_lot::Mutex::new(HashMap::new()),
             hide_ip,
             rotating: parking_lot::Mutex::new(std::collections::HashSet::new()),
+            stopping: AtomicBool::new(false),
             _router: router,
         });
 
@@ -437,6 +477,9 @@ impl Net {
     /// iroh, и снаружи узел ещё какое-то время выглядит доступным. Для тестов
     /// это разница между «проверили обрыв» и «ничего не проверили».
     pub async fn shutdown(&self) {
+        // Закрытие endpoint асинхронно. Запрещаем повторный вход до очистки подписок.
+        self.stopping.store(true, Ordering::Release);
+        self.media.leave();
         self.senders.write().clear();
         for (_, connection) in self.sync_pool.lock().drain() {
             connection.close(0u32.into(), "выключаемся".as_bytes());
@@ -561,6 +604,7 @@ impl Net {
         bootstrap: &[Vec<u8>],
         extra: Vec<EndpointId>,
     ) -> Result<()> {
+        anyhow::ensure!(!self.stopping.load(Ordering::Acquire), "узел закрывается");
         let mut entry_points = extra;
         for raw in bootstrap {
             let Ok(addr) = postcard::from_bytes::<EndpointAddr>(raw) else {
@@ -591,7 +635,11 @@ impl Net {
         let (sender, mut receiver) = subscription.split();
 
         let generation = self.next_generation(space.id);
-        self.senders.write().insert(space.id, sender);
+        {
+            let mut senders = self.senders.write();
+            anyhow::ensure!(!self.stopping.load(Ordering::Acquire), "узел закрывается");
+            senders.insert(space.id, sender);
+        }
 
         let me = self.clone();
         let space_id = space.id;
@@ -641,6 +689,15 @@ impl Net {
                         break;
                     }
                 }
+            }
+            // Старый поток может завершиться уже после смены ключа.
+            let mut generations = me.generation.lock();
+            if !me.stopping.load(Ordering::Acquire)
+                && retire_generation(&mut generations, space_id, generation)
+            {
+                me.senders.write().remove(&space_id);
+                me.neighbors.write().remove(&space_id);
+                tracing::warn!(space = %space_id.short(), "поток gossip закрыт, повторим подписку");
             }
         });
 
@@ -754,6 +811,7 @@ impl Net {
     pub fn leave(&self, space: SpaceId) {
         self.next_generation(space);
         self.senders.write().remove(&space);
+        self.neighbors.write().remove(&space);
         self.ctx.spaces.write().remove(&space);
         self.ctx.presence.write().remove(&space);
         // Если мы были в звонке этого пространства — звонка больше нет.
@@ -1167,6 +1225,7 @@ impl Net {
             let slots = Arc::new(tokio::sync::Semaphore::new(BLOB_PARALLEL));
             loop {
                 tokio::select! {
+                    _ = self.endpoint.closed() => return,
                     _ = self.ctx.blobs_wanted.notified() => {}
                     _ = tokio::time::sleep(BLOB_SWEEP) => {}
                 }
@@ -1294,8 +1353,11 @@ impl Net {
             let mut ticker = tokio::time::interval(PRESENCE_INTERVAL);
             loop {
                 ticker.tick().await;
-                if !self.senders.read().contains_key(&space.id)
-                    || !self.is_current(space.id, generation)
+                if self.stopping.load(Ordering::Acquire) {
+                    return;
+                }
+                if !self.is_current(space.id, generation)
+                    || !self.senders.read().contains_key(&space.id)
                 {
                     break;
                 }
@@ -1311,6 +1373,9 @@ impl Net {
             let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
             loop {
                 ticker.tick().await;
+                if self.stopping.load(Ordering::Acquire) {
+                    return;
+                }
                 for space in self.ctx.sweep_presence() {
                     let _ = self.ctx.notices.send(Notice::Presence { space });
                 }
@@ -1333,6 +1398,9 @@ impl Net {
             let mut pending = false;
             loop {
                 ticker.tick().await;
+                if self.stopping.load(Ordering::Acquire) {
+                    return;
+                }
                 let addr = self.endpoint.addr();
                 if let Ok(raw) = postcard::to_stdvec(&addr) {
                     // Сам адрес обновляем всегда: он нужен ссылке-приглашению и
@@ -1371,6 +1439,9 @@ impl Net {
     /// по соединению на соседа.
     fn after_network_change(self: Arc<Self>) {
         tokio::spawn(async move {
+            if self.stopping.load(Ordering::Acquire) {
+                return;
+            }
             tracing::info!("сменилась сеть — зовём соседей заново");
             self.rejoin_lonely_spaces().await;
             // Смена сети — событие редкое (раз в полминуты от силы), и здесь
@@ -1400,7 +1471,7 @@ impl Net {
             tokio::time::sleep(REJOIN_MIN).await;
 
             let mut retry = REJOIN_MIN;
-            loop {
+            while !self.stopping.load(Ordering::Acquire) {
                 let wait = if self.rejoin_lonely_spaces().await {
                     let now = retry;
                     retry = (retry * 2).min(REJOIN_MAX);
@@ -1427,29 +1498,38 @@ impl Net {
         // записан, повторный зов не случался ни разу.
         let mut lonely = false;
         for space in self.ctx.space_list() {
-            let alone = self
-                .neighbors
-                .read()
-                .get(&space.id)
-                .map(|set| set.is_empty())
-                .unwrap_or(true);
-            if !alone {
-                continue;
+            if self.stopping.load(Ordering::Acquire) {
+                return false;
             }
-            lonely = true;
-
             let Some(sender) = self.senders.read().get(&space.id).cloned() else {
+                lonely = true;
                 // Подписки ещё нет — значит вход при запуске не удался.
                 if let Err(err) = self.join(space.clone()).await {
                     tracing::debug!(space = %space.id.short(), %err, "повторный вход не удался");
                 }
                 continue;
             };
-            let peers = self.known_ids(space.id);
+            let neighbors = self
+                .neighbors
+                .read()
+                .get(&space.id)
+                .cloned()
+                .unwrap_or_default();
+            let in_call = self.media.active().map(|(id, _)| id) == Some(space.id);
+            let peers = if neighbors.is_empty() {
+                lonely = true;
+                self.known_ids(space.id)
+            } else if in_call {
+                // При частичном обрыве NeighborDown уже удалил presence.
+                // Восстанавливаем gossip, чтобы заново узнать состав звонка.
+                missing_peers(self.reachable_ids(space.id), &neighbors)
+            } else {
+                continue;
+            };
             if peers.is_empty() {
                 continue;
             }
-            tracing::debug!(space = %space.id.short(), count = peers.len(), "одни в пространстве, зовём соседей заново");
+            tracing::debug!(space = %space.id.short(), count = peers.len(), "зовём соседей заново");
             if let Err(err) = sender.join_peers(peers).await {
                 tracing::debug!(%err, "повторный зов не прошёл");
             }
@@ -1477,6 +1557,9 @@ impl Net {
             ticker.tick().await; // первый тик приходит сразу, он не нужен
             loop {
                 ticker.tick().await;
+                if self.stopping.load(Ordering::Acquire) {
+                    return;
+                }
                 rounds = rounds.wrapping_add(1);
                 // Раз в полминуты спрашиваем всех, кого знаем, а не только
                 // соседей по рою. Это и есть почтальон: событие, которое не
@@ -1692,9 +1775,57 @@ impl Net {
     }
 }
 
+fn retire_generation(all: &mut HashMap<SpaceId, u64>, space: SpaceId, ended: u64) -> bool {
+    match all.get_mut(&space) {
+        Some(current) if *current == ended => {
+            *current += 1;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn missing_peers(
+    recent: Vec<EndpointId>,
+    neighbors: &std::collections::HashSet<EndpointId>,
+) -> Vec<EndpointId> {
+    recent
+        .into_iter()
+        .filter(|id| !neighbors.contains(id))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_counts_each_failed_dial_once() {
+        use RelayPhase::*;
+        let mut previous = None;
+        let states = [Dialing, Failed, Failed, Dialing, Failed, Dialing, Failed];
+        let failures = states.map(|phase| phase.failure_after(previous.replace(phase)));
+        assert_eq!(failures, [false, true, false, false, true, false, true]);
+        assert!(Dialing.failure_after(Some(Online)));
+        assert!(Failed.failure_after(Some(Online)));
+        assert!(!Online.failure_after(Some(Failed)));
+    }
+
+    #[test]
+    fn ended_stream_cannot_retire_replacement() {
+        let space = crate::domain::Id([3; 32]);
+        let mut generations = HashMap::from([(space, 2)]);
+        assert!(!retire_generation(&mut generations, space, 1));
+        assert!(retire_generation(&mut generations, space, 2));
+        assert!(!retire_generation(&mut generations, space, 2));
+    }
+
+    #[test]
+    fn partial_disconnect_retries_only_missing_neighbor() {
+        let live = addr(&[]).id;
+        let lost = iroh::SecretKey::from_bytes(&[8; 32]).public();
+        assert_eq!(missing_peers(vec![live, lost], &[live].into()), vec![lost]);
+    }
 
     fn addr(ips: &[&str]) -> EndpointAddr {
         let id = iroh::SecretKey::from_bytes(&[7u8; 32]).public();
